@@ -164,14 +164,21 @@ LEG_PHASE_OFFSET = {
 # Wybór chodu i część cyklu spędzona z nogą w powietrzu.
 # com_shift: automatyczne przesuwanie środka ciężkości nad podparcie
 # (robot/com_planner.py). Wymaga chwili, gdy wszystkie nogi stoją na ziemi.
+# mirror_backward: przy chodzie do tyłu fazy przednich i tylnych nóg zamieniają
+# się miejscami, więc kolejność względem kierunku ruchu jest ta sama co do przodu
+# (crawl do przodu: LR->LF->RR->RF, do tyłu: LF->LR->RF->RR).
 GAITS = {
     "trot": {"swing_ratio": 0.3, "com_shift": True, "phase_offsets": LEG_PHASE_OFFSET},
     "crawl": {
         "swing_ratio": 0.15,
         "com_shift": True,
+        "mirror_backward": True,
         "phase_offsets": {"lf": 0.0, "lr": 0.25, "rf": 0.5, "rr": 0.75},
     },
 }
+# Kolejność nóg zmienia się dopiero, gdy |składowa przód/tył kierunku| przekroczy
+# ten próg (histereza przy chodzie w bok). Zmiana w ruchu: wyhamowanie do zera.
+BACKWARD_SWITCH = 0.3
 
 # Planer CoM (gaity z "com_shift": True).
 COM_MARGIN = 15.0  # docelowa odległość CoM od krawędzi trójkąta podparcia [mm]

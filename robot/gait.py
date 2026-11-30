@@ -3,7 +3,13 @@ import math
 from . import config as cfg
 
 
-def gait_settings(name=None):
+def gait_settings(name=None, *, reverse=False):
+    """Ustawienia gaitu; reverse=True: wariant do chodu do tyłu.
+
+    Gdy gait ma "mirror_backward", wariant do tyłu zamienia fazy nóg
+    przednich i tylnych (lf<->lr, rf<->rr): kolejność kroków liczona
+    względem kierunku ruchu jest wtedy taka sama jak przy chodzie do przodu.
+    """
     name = cfg.DEFAULT_GAIT if name is None else name
     if not isinstance(name, str) or name not in cfg.GAITS:
         raise ValueError(f"Nieznany gait: {name!r}")
@@ -16,8 +22,14 @@ def gait_settings(name=None):
         raise ValueError("phase_offsets: wymagane fazy [0, 1) dla wszystkich nóg")
     if type(settings.get("com_shift", False)) is not bool:
         raise ValueError("com_shift: oczekiwano True/False")
+    if type(settings.get("mirror_backward", False)) is not bool:
+        raise ValueError("mirror_backward: oczekiwano True/False")
     if settings.get("com_shift"):
         swing_windows(settings)  # wymaga chwili podparcia na wszystkich nogach
+    if reverse and settings.get("mirror_backward"):
+        mirror = {"lf": "lr", "lr": "lf", "rf": "rr", "rr": "rf"}
+        settings = {**settings, "phase_offsets": {
+            leg: offsets[mirror[leg]] for leg in offsets}}
     return settings
 
 

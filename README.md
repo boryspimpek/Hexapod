@@ -61,6 +61,12 @@ for all four legs (values from 0 inclusive to 1 exclusive). Local phase is
 `(phase + offset) % 1`; it is in swing when below `swing_ratio`.
 Offsets spaced by 0.25 and `swing_ratio <= 0.25` avoid overlapping leg lifts.
 `LEG_PHASE_OFFSET` is retained as the phase-offset table for the trot profile.
+With `"mirror_backward": True` (crawl), walking backward swaps the front and
+rear phases (`lf<->lr`, `rf<->rr`), so the step order relative to the direction
+of travel matches forward walking: forward LR→LF→RR→RF, backward LF→LR→RF→RR.
+The order flips once the forward/backward part of the stick direction exceeds
+`BACKWARD_SWITCH`; while walking, the robot first ramps down to a stop, like a
+gait switch.
 Walking, turning, and simulator support detection all use the selected profile.
 
 Press **PS4 X (cross)** to cycle through `GAIT_CYCLE = ("trot", "crawl")`.
@@ -333,7 +339,8 @@ the requested angle, clipped angle, and limit in the terminal at most once per s
 - `archive/`: older versions.
 
 The motion state is a plain dictionary with the fields `phase`, `ramp`,
-`direction`, `turn`, `gait`, and `requested_gait`.
+`direction`, `turn`, `gait`, `requested_gait`, and `reverse` (leg order for
+walking backward).
 `step_motion(state, x, y, elapsed, turn=0, gait=None)` returns a new state and a frame
 without modifying the input dictionary. Importing modules does not open the
 gamepad or a socket. Resources are closed when the program exits. The only

@@ -99,6 +99,9 @@ def simulate(data):
     direction = tuple(data.get("direction", (0, 0)))
     if len(direction) != 2 or not all(isinstance(v, (int, float)) and math.isfinite(v) and abs(v) <= 1 for v in direction):
         raise ValueError("Nieprawidłowy kierunek")
+    reverse = data.get("reverse", False)
+    if type(reverse) is not bool:
+        raise ValueError("reverse: oczekiwano true/false")
     shifting = data.get("r1", False)
     if not isinstance(shifting, bool):
         raise ValueError("r1: oczekiwano true/false")
@@ -113,7 +116,7 @@ def simulate(data):
         parameters["z_height"] = max(lo, min(hi, original_height - dpad * cfg.HEIGHT_STEP))
     state = {"phase": values["phase"], "ramp": values["ramp"], "direction": direction,
              "turn": 0.0 if shifting else values["turn"],
-             "gait": active_gait, "requested_gait": requested_gait}
+             "gait": active_gait, "requested_gait": requested_gait, "reverse": reverse}
     # Omitted XY overrides retain each leg's configured starting position.
     motion_parameters = {name: value for name, value in parameters.items()
                          if "_offset_" not in name or name in data}
@@ -178,7 +181,7 @@ def simulate(data):
         odometry, {name: leg["target_world"] for name, leg in frame["legs"].items()},
         frame["sample_phase"], gait=frame["gait"], moving=(parameters[f"{frame['gait']}_gait_speed"] > 0
                                 and (values["ramp"] > 0 or frame["ramp"] > 0)),
-        turn=frame["turn"])
+        turn=frame["turn"], reverse=frame["reverse"])
     return frame
 
 

@@ -129,6 +129,89 @@ class GaitTests(unittest.TestCase):
         cycles = 200 * .02 * cfg.crawl_gait_speed
         self.assertGreater(frame["odometry"]["position"][0] - body_center()[0], .75 * 40 * cycles)
 
+    @staticmethod
+    def swing_order(settings):
+        """Kolejność unoszenia nóg w cyklu, zaczynając od lf."""
+        order = sorted(settings["phase_offsets"],
+                       key=lambda n: (-settings["phase_offsets"][n]) % 1)
+        start = order.index("lf")
+        return order[start:] + order[:start]
+
+    def test_crawl_backward_mirrors_forward_order(self):
+        # Przód: tylna noga, potem przednia z tej samej strony (LR->LF->RR->RF).
+        self.assertEqual(self.swing_order(gait_settings("crawl")), ["lf", "rr", "rf", "lr"])
+        # Tył: to samo względem kierunku ruchu (LF->LR->RF->RR).
+        self.assertEqual(self.swing_order(gait_settings("crawl", reverse=True)),
+                         ["lf", "lr", "rf", "rr"])
+        self.assertEqual(gait_settings("trot", reverse=True), gait_settings("trot"))
+        self.assertEqual(gait_settings("crawl")["phase_offsets"],
+                         cfg.GAITS["crawl"]["phase_offsets"])
+        # Uniesione nogi w klatce idą za lustrzanymi fazami.
+        settings = gait_settings("crawl", reverse=True)
+        for name, offset in settings["phase_offsets"].items():
+            phase = (settings["swing_ratio"] / 2 - offset) % 1
+            frame = calculate_frame(phase, 1, (-1, 0), gait="crawl", reverse=True)
+            with self.subTest(leg=name):
+                self.assertEqual({n for n, leg in frame["legs"].items()
+                                  if leg["target"][2] > cfg.z_height + 1e-8}, {name})
+                self.assertTrue(frame["reverse"])
+
+    def test_crawl_picks_backward_order_from_standstill(self):
+        state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl"}
+        state, frame = step_motion(state, -1, 0, .02)
+        self.assertTrue(state["reverse"])
+        self.assertEqual(state["phase"], 0)
+        state, frame = step_motion(state, -1, 0, .02)
+        self.assertTrue(frame["reverse"])
+        self.assertGreater(state["ramp"], 0)
+        # Trot nie zmienia kolejności.
+        state, _ = step_motion(initial_state(), -1, 0, .02)
+        self.assertFalse(state["reverse"])
+        self.assertGreater(state["ramp"], 0)
+
+    def test_crawl_direction_flip_stops_before_changing_order(self):
+        state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl",
+                 "ramp": 1, "phase": .3, "direction": (1, 0)}
+        state, frame = step_motion(state, -1, 0, .02, step_length=40)
+        self.assertLess(state["ramp"], 1)
+        self.assertFalse(state["reverse"])
+        self.assertEqual(state["direction"], (1, 0))  # hamuje w starym kierunku
+        for _ in range(200):
+            state, frame = step_motion(state, -1, 0, .02, step_length=40)
+            if state["reverse"]:
+                break
+        self.assertTrue(state["reverse"])
+        self.assertEqual(state["ramp"], 0)
+        self.assertEqual(state["phase"], 0)
+        state, _ = step_motion(state, -1, 0, .02, step_length=40)
+        self.assertGreater(state["ramp"], 0)
+        self.assertEqual(state["direction"], (-1, 0))
+
+    def test_sideways_and_turning_keep_current_order(self):
+        for reverse in (False, True):
+            state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl",
+                     "reverse": reverse, "ramp": 1, "phase": .3, "direction": (0, 1)}
+            for x, y, turn in ((0, 1, 0), (.2, 1, 0), (-.2, 1, 0), (0, 0, 1)):
+                with self.subTest(reverse=reverse, x=x, y=y, turn=turn):
+                    new, _ = step_motion(state, x, y, .02, turn=turn)
+                    self.assertEqual(new["reverse"], reverse)
+                    self.assertEqual(new["ramp"], 1)
+
+    def test_crawl_backward_odometry(self):
+        settings = gait_settings("crawl", reverse=True)
+        state = {"gait": "crawl", "requested_gait": "crawl"}
+        for _ in range(200):
+            frame = simulate({**state, "x": -1, "step_length": 40})
+            if frame["reverse"]:
+                swinging = {name for name, offset in settings["phase_offsets"].items()
+                            if (frame["sample_phase"] + offset) % 1 < settings["swing_ratio"]}
+                self.assertEqual(set(frame["odometry"]["contacts"]), set(cfg.LEGS) - swinging)
+            state = {k: frame[k] for k in ("gait", "requested_gait", "phase", "ramp",
+                                           "direction", "turn", "odometry", "reverse")}
+        self.assertTrue(frame["reverse"])
+        cycles = 200 * .02 * cfg.crawl_gait_speed
+        self.assertLess(frame["odometry"]["position"][0] - body_center()[0], -.75 * 40 * cycles)
+
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):
             with self.subTest(value=value), self.assertRaises(ValueError):

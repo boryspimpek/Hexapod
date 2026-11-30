@@ -31,7 +31,8 @@ def read_odometry(value):
             "contacts": {name: list(point) for name, point in contacts.items()}}
 
 
-def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0):
+def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0,
+                     reverse=False):
     """Estimate pose change from shared stance targets.
 
     At support exchange there are no shared anchors: preserve the pose and
@@ -41,7 +42,7 @@ def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0)
     clipping is deliberately excluded.
     """
     center = body_center()
-    settings = gait_settings(gait)
+    settings = gait_settings(gait, reverse=reverse)
     contacts = {name: [point[0] - center[0], point[1] - center[1]]
                 for name, point in feet.items()
                 if (phase + settings["phase_offsets"][name]) % 1.0 >= settings["swing_ratio"]}

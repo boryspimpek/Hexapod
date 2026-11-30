@@ -15,14 +15,15 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
                     x_offset_front=None, y_offset_front=None,
                     x_offset_rear=None, y_offset_rear=None,
                     body_x=0.0, body_y=0.0, body_roll=0.0, body_pitch=0.0,
-                    turn=0.0, turn_step_angle=None, gait=None):
+                    turn=0.0, turn_step_angle=None, gait=None, reverse=False):
     """Body translation in mm: +body_x forward, +body_y right.
 
     Roll/pitch in degrees: positive lowers right/front. Invert the full body
     pose on foot targets to keep the world foot trajectory unchanged.
+    reverse: leg order for walking backward (gait.gait_settings).
     """
     gait = cfg.DEFAULT_GAIT if gait is None else gait
-    settings = gait_settings(gait)
+    settings = gait_settings(gait, reverse=reverse)
     swing_ratio = settings["swing_ratio"]
     step_length = cfg.step_length if step_length is None else step_length
     step_height = cfg.step_height if step_height is None else step_height
@@ -103,7 +104,7 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
     return {"legs": legs, "servos": servos, "body_offset": (body_x, -body_y, 0.0),
             "com_shift": (shift_x, shift_left, 0.0), "com_plan": com_plan,
             "body_rotation": (body_roll, body_pitch, 0.0),
-            "gait": gait, "sample_phase": phase}
+            "gait": gait, "reverse": reverse, "sample_phase": phase}
 
 
 def advance_ramp(ramp, running, elapsed):
@@ -120,11 +121,26 @@ def next_phase(phase, ramp, elapsed, *, gait, trot_gait_speed=None,
     return (phase + selected_speed * elapsed) % 1.0 if ramp > 0.0 else 0.0
 
 
+def wanted_reverse(gait, x, y, current):
+    """Czy gait ma iść w kolejności nóg "do tyłu" dla wychylenia (x przód, y prawo).
+
+    Bez wyraźnej składowej przód/tył (obrót, chód w bok) zostaje bieżąca.
+    """
+    if not gait_settings(gait).get("mirror_backward"):
+        return False
+    if math.hypot(x, y) > cfg.stick_deadzone:
+        forward = calc_dir(x, y)[0]
+        if abs(forward) > cfg.BACKWARD_SWITCH:
+            return forward < 0
+    return current
+
+
 def initial_state():
     """Nowy, niezależny stan ruchu."""
     gait_settings()
     return {"phase": 0.0, "ramp": 0.0, "direction": (0.0, 0.0), "turn": 0.0,
-            "gait": cfg.DEFAULT_GAIT, "requested_gait": cfg.DEFAULT_GAIT}
+            "gait": cfg.DEFAULT_GAIT, "requested_gait": cfg.DEFAULT_GAIT,
+            "reverse": False}
 
 
 def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
@@ -138,23 +154,27 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
 
     Klatka używa bieżącej fazy i nowej rampy; zwrócony stan zawiera
     fazę następnego kroku. Przy hamowaniu zachowujemy ostatni kierunek.
+    Zmiana gaitu lub kolejności nóg (przód/tył, "mirror_backward") najpierw
+    wygasza rampę do zera, a dopiero potem rusza z nowym ustawieniem.
     """
     active_gait = state.get("gait", cfg.DEFAULT_GAIT)
     requested_gait = state.get("requested_gait", active_gait) if gait is None else gait
-    gait_settings(active_gait)
+    reverse = bool(state.get("reverse", False))
     gait_settings(requested_gait)
     switching = active_gait != requested_gait
     phase = state["phase"]
     translating = math.hypot(x, y) > cfg.stick_deadzone
     turning = abs(turn) > cfg.stick_deadzone
+    reversing = wanted_reverse(active_gait, x, y, reverse) != reverse
     running = translating or turning
-    if switching:
+    if switching or reversing:
         running = translating = turning = False
     direction = calc_dir(x, y) if translating else ((0.0, 0.0) if running else tuple(state["direction"]))
     active_turn = turn if turning else (0.0 if running else state.get("turn", 0.0))
     ramp = advance_ramp(state["ramp"], running, elapsed)
-    if switching and ramp == 0:
+    if (switching or reversing) and ramp == 0:
         active_gait = requested_gait
+        reverse = wanted_reverse(active_gait, x, y, reverse)
         phase = 0.0
     max_step_length = cfg.step_length if step_length is None else step_length
     if translating:
@@ -179,10 +199,12 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
                             x_offset_rear=x_offset_rear, y_offset_rear=y_offset_rear,
                             body_x=body_x, body_y=body_y,
                             body_roll=body_roll, body_pitch=body_pitch,
-                            turn=active_turn, turn_step_angle=active_turn_step_angle, gait=active_gait)
+                            turn=active_turn, turn_step_angle=active_turn_step_angle,
+                            gait=active_gait, reverse=reverse)
     updated = {"phase": next_phase(phase, ramp, elapsed, gait=active_gait,
                                    trot_gait_speed=trot_gait_speed,
                                    crawl_gait_speed=crawl_gait_speed),
                "ramp": ramp, "direction": direction, "turn": active_turn,
-               "gait": active_gait, "requested_gait": requested_gait}
+               "gait": active_gait, "requested_gait": requested_gait,
+               "reverse": reverse}
     return updated, frame
