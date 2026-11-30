@@ -948,7 +948,8 @@ async function tick() {
              requested_gait: latestRequestedGait !== requestedGait ? latestRequestedGait : frame.requested_gait,
              previous_gait_button: frame.previous_gait_button,
              phase: frame.phase, ramp: frame.ramp, direction: frame.direction, turn: frame.turn,
-             reverse: frame.reverse, previous_dpad: frame.previous_dpad};
+             reverse: frame.reverse, stride: frame.stride, turn_stride: frame.turn_stride,
+             previous_dpad: frame.previous_dpad};
     document.getElementById("gait-select").value = state.requested_gait;
     // Keep the slider and its label in sync with D-pad/keyboard height changes.
     if (frame.z_height !== parameters.z_height) {

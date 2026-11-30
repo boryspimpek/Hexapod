@@ -94,10 +94,11 @@ through the whole cycle: the shift is a periodic C1 curve of cubic Bézier
 segments (each swing and each four-foot phase split into short pieces), every
 control point inside its piece's allowed region, so the whole curve stays
 there too; the control points minimize acceleration, with `SMOOTH_VELOCITY`
-limiting overshoot. In trot the body moves only while all four feet are on the
-ground (minimum-jerk profile). Both need such a phase between swings.
-`COM_SHIFT_MAX` limits the shift; `COM_CENTER_PULL` trades less body motion
-(0) against a path closer to the center. The shift adapts to
+limiting overshoot. In trot the CoM follows the support line during a swing and
+moves to the next window's target while all four feet are on the ground
+(minimum-jerk profile). Both need such a phase between swings.
+`COM_SHIFT_MAX` limits the shift. The shape is set mostly by `COM_MARGIN`
+(larger margin, larger sway) and, in crawl, `SMOOTH_VELOCITY`. The shift adapts to
 step length, direction, turning and foot offsets, ramps in/out with walking,
 and manual R1 body translation adds to it. Inverse body compensation keeps the
 ground foot targets fixed. The CoM is the geometric body center; there is no

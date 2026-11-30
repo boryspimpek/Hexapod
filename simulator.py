@@ -117,6 +117,13 @@ def simulate(data):
     state = {"phase": values["phase"], "ramp": values["ramp"], "direction": direction,
              "turn": 0.0 if shifting else values["turn"],
              "gait": active_gait, "requested_gait": requested_gait, "reverse": reverse}
+    # Last stride and turn angle per cycle, kept while the ramp brings them down.
+    for key in ("stride", "turn_stride"):
+        if data.get(key) is not None:
+            value = data[key]
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{key}: oczekiwano liczby >= 0")
+            state[key] = float(value)
     # Omitted XY overrides retain each leg's configured starting position.
     motion_parameters = {name: value for name, value in parameters.items()
                          if "_offset_" not in name or name in data}

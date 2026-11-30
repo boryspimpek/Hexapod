@@ -212,6 +212,21 @@ class GaitTests(unittest.TestCase):
         cycles = 200 * .02 * cfg.crawl_gait_speed
         self.assertLess(frame["odometry"]["position"][0] - body_center()[0], -.75 * 40 * cycles)
 
+    def test_stick_release_does_not_jump_stride(self):
+        """Puszczenie gałki: krok maleje płynnie (rampa + limit), bez skoku do maksimum."""
+        state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl"}
+        for _ in range(30):
+            state, _ = step_motion(state, 1, 0, .02)
+        effective = [state["stride"] * state["ramp"]]
+        for x in (.7, .4, .15) + (0,) * 20:
+            state, _ = step_motion(state, x, 0, .02)
+            effective.append(state["stride"] * state["ramp"])
+        limit = cfg.STRIDE_RATE * .02 + cfg.step_length * .02 / cfg.ramp_time + 1e-9
+        for a, b in zip(effective, effective[1:]):
+            self.assertLessEqual(b, a + 1e-9)
+            self.assertLessEqual(a - b, limit)
+        self.assertEqual(effective[-1], 0)
+
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):
             with self.subTest(value=value), self.assertRaises(ValueError):

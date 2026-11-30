@@ -16,13 +16,16 @@ unoszenia i każdą przerwę między oknami), sklejonych z ciągłą prędkości
 Każdy punkt kontrolny leży w obszarze dopuszczalnym swojego odcinka, a krzywa
 Béziera leży w otoczce wypukłej punktów kontrolnych, więc cała trajektoria
 jest stabilna. Punkty kontrolne minimalizują
-    ∫|przyspieszenie|^2 dt + COM_CENTER_PULL * (2π)^4 * ∫|przesunięcie|^2 dt
+    ∫|przyspieszenie|^2 dt + w_v ∫|prędkość|^2 dt + w_c ∫|przesunięcie|^2 dt
 (rzutowany Gauss-Seidel; koszt jest izotropowy w x/y, więc krok dla jednego
-punktu to rzut minimum bez ograniczeń na jego wielokąt).
+punktu to rzut minimum bez ograniczeń na jego wielokąt). Kształt wyznaczają
+głównie ograniczenia (COM_MARGIN) i SMOOTH_VELOCITY; mała waga w_c
+(CENTER_PULL) tylko czyni rozwiązanie jednoznacznym.
 
-Trot (2 stopy): cel w każdym oknie minimalizuje |b_i - b_poprz|^2 +
-COM_CENTER_PULL * |b_i|^2; w oknie CoM podąża za linią podparcia, między oknami
-przechodzi do następnego celu profilem minimum-jerk.
+Trot (2 stopy): w oknie CoM podąża za linią podparcia (rzut celu na nią),
+między oknami przechodzi do następnego celu profilem minimum-jerk. Cel to rzut
+na linię punktu |b_i - b_poprz|^2 + CENTER_PULL * |b_i|^2 -> min; przekątne
+symetrycznego robota przecinają się w środku, więc cel wypada w środku.
 """
 import math
 
@@ -139,7 +142,8 @@ def _min_jerk(t):
 
 WINDOW_PIECES = 3          # pododcinki okna (krótsze = mniej zachowawcze obszary)
 GAP_PIECES = 2             # pododcinki przerwy z podparciem na wszystkich nogach
-SMOOTH_VELOCITY = 30.0     # waga ∫|v|^2 (ogranicza przestrzelenie poza potrzebę)
+CENTER_PULL = 0.5          # wewnętrzna waga odchylenia od środka (regularyzacja)
+SMOOTH_VELOCITY = 10.0     # waga ∫|v|^2 (ogranicza przestrzelenie poza potrzebę)
 SMOOTH_SWEEPS = 300        # maks. liczba przebiegów rzutowanego Gauss-Seidla
 SMOOTH_TOLERANCE = 1e-3    # [mm] koniec, gdy żaden punkt nie ruszył się bardziej
 SMOOTH_OVERRELAX = 1.6     # nadrelaksacja (0 < w < 2) przyspiesza zbieżność
@@ -411,7 +415,7 @@ def plan_com_shift(phase, settings, foot_xy, center, *, margin=None, pull=None,
     (parametry kroku); plan cyklu liczy się wtedy raz dla danego klucza.
     """
     margin = cfg.COM_MARGIN if margin is None else margin
-    pull = cfg.COM_CENTER_PULL if pull is None else pull
+    pull = CENTER_PULL if pull is None else pull
     limit = cfg.COM_SHIFT_MAX if limit is None else limit
     legs = list(settings["phase_offsets"])
 

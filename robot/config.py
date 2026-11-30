@@ -42,6 +42,10 @@ HEIGHT_STEP = 5.0  # zmiana wysokości na naciśnięcie D-pada [mm]
 HEIGHT_LIMITS = (-110.0, 40.0)  # zakres z_height podczas sterowania [mm]
 
 ramp_time = 0.25  # czas narastania/zanikania prędkości chodu [s]
+# Maks. szybkość zmiany długości kroku / kąta skrętu podczas chodu. Każda zmiana
+# długości kroku przesuwa też stopy stojące na ziemi, więc szybka zmiana = poślizg.
+STRIDE_RATE = 200.0  # [mm/s]
+TURN_STRIDE_RATE = 60.0  # [°/s]
 
 REST_HEIGHT = 0.0  # wysokość spoczynkowa [mm]
 
@@ -183,9 +187,9 @@ BACKWARD_SWITCH = 0.3
 # Planer CoM (gaity z "com_shift": True).
 COM_MARGIN = 15.0  # docelowa odległość CoM od krawędzi trójkąta podparcia [mm]
 COM_SHIFT_MAX = 50.0  # maksymalne automatyczne przesunięcie korpusu [mm]
-COM_CENTER_PULL = 0.5  # 0 = jak najmniej ruchu korpusu, więcej = tor bliżej środka
 # Crawl: korpus kołysze się płynnie przez cały cykl (gładka krzywa w obszarach
-# stabilności); trot: przesunięcie tylko w fazie podparcia na 4 nogach.
+# stabilności). Trot: w oknie CoM podąża za linią podparcia, między oknami
+# przejście profilem minimum-jerk.
 
 DEFAULT_GAIT = "trot"
 GAIT_CYCLE = ("trot", "crawl")

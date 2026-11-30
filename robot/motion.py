@@ -159,7 +159,8 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
     """Zwraca (nowy stan, klatka), nie modyfikując przekazanego stanu.
 
     Klatka używa bieżącej fazy i nowej rampy; zwrócony stan zawiera
-    fazę następnego kroku. Przy hamowaniu zachowujemy ostatni kierunek.
+    fazę następnego kroku. Przy hamowaniu zachowujemy ostatni kierunek,
+    długość kroku ("stride") i kąt skrętu na cykl ("turn_stride").
     Zmiana gaitu lub kolejności nóg (przód/tył, "mirror_backward") najpierw
     wygasza rampę do zera, a dopiero potem rusza z nowym ustawieniem.
     """
@@ -189,7 +190,8 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
         minimum = min(cfg.MIN_STEP_LENGTH, max_step_length)
         active_step_length = minimum + (max_step_length - minimum) * intensity
     else:
-        active_step_length = max_step_length
+        # Stick released: keep the last stride, the ramp alone brings it down.
+        active_step_length = min(state.get("stride", max_step_length), max_step_length)
     max_turn_step_angle = (cfg.turn_step_angle if turn_step_angle is None
                            else turn_step_angle)
     if turning:
@@ -197,7 +199,20 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
         minimum_turn = min(cfg.MIN_TURN_STEP_ANGLE, max_turn_step_angle)
         active_turn_step_angle = minimum_turn + (max_turn_step_angle - minimum_turn) * turn_intensity
     else:
-        active_turn_step_angle = max_turn_step_angle
+        active_turn_step_angle = min(state.get("turn_stride", max_turn_step_angle),
+                                     max_turn_step_angle)
+    # While walking, the stride changes at a limited rate: any change of stride
+    # also moves the stance feet (trajectory = function of phase and stride).
+    if state["ramp"] > 0:
+        def limited(target, previous, rate):
+            if previous is None:
+                return target
+            step = rate * elapsed
+            return max(previous - step, min(previous + step, target))
+        active_step_length = limited(active_step_length, state.get("stride"),
+                                     cfg.STRIDE_RATE)
+        active_turn_step_angle = limited(active_turn_step_angle, state.get("turn_stride"),
+                                         cfg.TURN_STRIDE_RATE)
     frame = calculate_frame(phase, ramp, direction,
                             step_length=active_step_length, step_height=step_height,
                             z_height=z_height,
@@ -212,5 +227,6 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
                                    crawl_gait_speed=crawl_gait_speed),
                "ramp": ramp, "direction": direction, "turn": active_turn,
                "gait": active_gait, "requested_gait": requested_gait,
-               "reverse": reverse}
+               "reverse": reverse, "stride": active_step_length,
+               "turn_stride": active_turn_step_angle}
     return updated, frame
