@@ -1,4 +1,5 @@
 """Body translation, controller wiring, and fixed-foot simulator checks."""
+import math
 import unittest
 from unittest.mock import Mock, patch
 
@@ -48,9 +49,11 @@ class BodyShiftTests(unittest.TestCase):
         self.assertEqual(get_right_stick(controller), (0, 0))
         controller.get_axis.assert_not_called()
 
-    def run_controller(self, sticks):
+    def run_controller(self, sticks, smoothing=0):
         frames = []
-        with patch.object(main, "get_left_stick", return_value=(0, 0)), \
+        with patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", smoothing), \
+                patch.object(main.time, "monotonic", side_effect=[i * .02 for i in range(len(sticks) + 2)]), \
+                patch.object(main, "get_left_stick", return_value=(0, 0)), \
                 patch.object(main, "get_right_stick", side_effect=[*sticks, KeyboardInterrupt]), \
                 patch.object(main, "get_r1", return_value=True), \
                 patch.object(main, "get_gait_button", return_value=False), \
@@ -67,6 +70,15 @@ class BodyShiftTests(unittest.TestCase):
                          [(0, 0, 0), (0, cfg.BODY_SHIFT_MAX, 0),
                           (cfg.BODY_SHIFT_MAX, 0, 0), (0, 0, 0)])
         self.assertEqual(frames[0], frames[-1])
+
+    def test_smoothing_approaches_target_without_overshoot(self):
+        tau = .1
+        self.assertAlmostEqual(main.smooth_toward(0, 10, tau, tau), 10 * (1 - math.exp(-1)))
+        self.assertEqual(main.smooth_toward(3, 10, .02, 0), 10)  # 0 disables smoothing
+        frames = self.run_controller([(-1, 0)] * 10, smoothing=tau)
+        shifts = [frame["body_offset"][1] for frame in frames[1:]]
+        self.assertTrue(all(0 < a < b < cfg.BODY_SHIFT_MAX for a, b in zip(shifts, shifts[1:])))
+        self.assertAlmostEqual(shifts[-1], cfg.BODY_SHIFT_MAX * (1 - math.exp(-.2 / tau)))
 
     def test_unreachable_body_request_keeps_previous_position(self):
         with patch.object(cfg, "BODY_SHIFT_MAX", 500):

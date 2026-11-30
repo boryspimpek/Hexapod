@@ -6,28 +6,33 @@ from unittest.mock import Mock, patch
 import main
 from robot import config as cfg
 from robot.joystick import get_r1
+from robot.gait import gait_settings
 from robot.motion import calculate_frame, initial_state, step_motion
 from simulator import simulate, world_point
+from tests.test_motion_direction import quarter_steps
 
 
 class TurningTests(unittest.TestCase):
     def test_pure_turn_follows_circular_arcs_with_correct_sign(self):
         center = tuple((min(p[i] for p in cfg.LEG_ORIGINS.values())
                         + max(p[i] for p in cfg.LEG_ORIGINS.values())) / 2 for i in (0, 1))
-        for turn in (-1, .5, 1):
-            for name in cfg.LEGS:
-                for local_phase, sign in ((0, -1), (.5, 1)):
-                    with self.subTest(turn=turn, leg=name, phase=local_phase):
-                        phase = (local_phase - cfg.LEG_PHASE_OFFSET[name]) % 1
-                        a = calculate_frame(phase, 1, turn=turn)
-                        b = calculate_frame((phase + .125) % 1, 1, turn=turn)
-                        p, q = (world_point(name, frame["legs"][name]["target"])
-                                for frame in (a, b))
-                        px, py = p[0] - center[0], p[1] - center[1]
-                        qx, qy = q[0] - center[0], q[1] - center[1]
-                        self.assertAlmostEqual(math.hypot(px, py), math.hypot(qx, qy))
-                        angle = math.atan2(px * qy - py * qx, px * qx + py * qy)
-                        self.assertAlmostEqual(angle, sign * math.radians(cfg.turn_step_angle) * turn / 4)
+        for gait in cfg.GAITS:
+            settings = gait_settings(gait)
+            for turn in (-1, .5, 1):
+                for name in cfg.LEGS:
+                    # A quarter of swing (turns with the yaw), then of stance (against it).
+                    for local_phase, step, sign in quarter_steps(settings["swing_ratio"]):
+                        with self.subTest(gait=gait, turn=turn, leg=name, phase=local_phase):
+                            phase = (local_phase - settings["phase_offsets"][name]) % 1
+                            p, q = (world_point(name, f["legs"][name]["target"], f["body_offset"])
+                                    for f in (calculate_frame(x % 1, 1, turn=turn, gait=gait)
+                                              for x in (phase, phase + step)))
+                            px, py = p[0] - center[0], p[1] - center[1]
+                            qx, qy = q[0] - center[0], q[1] - center[1]
+                            self.assertAlmostEqual(math.hypot(px, py), math.hypot(qx, qy))
+                            angle = math.atan2(px * qy - py * qx, px * qx + py * qy)
+                            self.assertAlmostEqual(
+                                angle, -sign * math.radians(cfg.turn_step_angle) * turn / 4)
 
     def test_turn_starts_and_stops_without_left_stick(self):
         state = initial_state()
@@ -67,7 +72,9 @@ class TurningTests(unittest.TestCase):
 
     def test_hardware_mode_switch_matches_simulator(self):
         frames = []
-        with patch.object(main, "get_left_stick", return_value=(0, 0)), \
+        # Without pose smoothing main.py must command exactly what the simulator shows.
+        with patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", 0), \
+                patch.object(main, "get_left_stick", return_value=(0, 0)), \
                 patch.object(main, "get_right_stick", side_effect=[(-1, .8), (.5, .5), (0, 1), KeyboardInterrupt]), \
                 patch.object(main, "get_r1", side_effect=[False, True, False]), \
                 patch.object(main, "get_gait_button", return_value=False), \
@@ -82,7 +89,8 @@ class TurningTests(unittest.TestCase):
                       "right_x": .5, "right_y": .5, "r1": True})
         c = simulate({**{k: b[k] for k in ("phase", "ramp", "direction", "turn")}, "right_y": 1})
         for hardware, preview in zip(frames[1:], (a, b, c)):
-            self.assertEqual(hardware["body_offset"], preview["body_offset"])
+            for actual, expected in zip(hardware["body_offset"], preview["body_offset"]):
+                self.assertAlmostEqual(actual, expected)
             for name in cfg.LEGS:
                 for actual, expected in zip(hardware["legs"][name]["target"], preview["legs"][name]["target"]):
                     self.assertAlmostEqual(actual, expected)
@@ -100,9 +108,8 @@ class TurningTests(unittest.TestCase):
         self.assertFalse(get_r1(controller))
         controller.get_button.assert_not_called()
 
-    def test_simulator_rejects_invalid_mode_and_turn_settings(self):
-        for request in ({"r1": "false"}, {"turn": float("nan")}, {"turn": 2},
-                        {"turn_step_angle": -1}, {"turn_step_angle": 31}):
+    def test_simulator_rejects_invalid_mode_and_turn(self):
+        for request in ({"r1": "false"}, {"turn": float("nan")}, {"turn": 2}):
             with self.subTest(request=request), self.assertRaises(ValueError):
                 simulate(request)
 

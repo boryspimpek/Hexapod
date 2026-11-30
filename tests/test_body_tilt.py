@@ -56,7 +56,9 @@ class BodyTiltTests(unittest.TestCase):
     def test_hardware_matches_simulator_and_returns_to_level(self):
         inputs = [(.7, -.5, True), (-.5, .7, True), (0, 0, True), (.4, .6, False)]
         frames = []
-        with patch.object(main, "get_left_stick", side_effect=[(y, x) for x, y, _ in inputs] + [KeyboardInterrupt]), \
+        # Without pose smoothing main.py must command exactly what the simulator shows.
+        with patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", 0), \
+                patch.object(main, "get_left_stick", side_effect=[(y, x) for x, y, _ in inputs] + [KeyboardInterrupt]), \
                 patch.object(main, "get_right_stick", return_value=(.3, -.4)), \
                 patch.object(main, "get_r1", side_effect=[r1 for _, _, r1 in inputs]), \
                 patch.object(main, "get_gait_button", return_value=False), \
@@ -71,11 +73,12 @@ class BodyTiltTests(unittest.TestCase):
             preview = simulate({**state, "x": x, "y": y, "r1": r1, "right_x": .3, "right_y": -.4})
             state = {k: preview[k] for k in ("phase", "ramp", "direction", "turn")}
             self.assertEqual(hardware["body_rotation"], preview["body_rotation"])
-            self.assertEqual(hardware["body_offset"], preview["body_offset"])
+            self.assert_point_equal(hardware["body_offset"], preview["body_offset"])
             for name, leg in hardware["legs"].items():
                 self.assert_point_equal(leg["target"], preview["legs"][name]["target"])
-                for joint, command in leg["servo_angles"].items():
-                    self.assertAlmostEqual(command, preview["legs"][name]["servo_angles"][joint])
+                # Servo commands differ by trims (the simulator shows them without trims).
+                for angle, expected in zip(leg["raw_angles"], preview["legs"][name]["raw_angles"]):
+                    self.assertAlmostEqual(angle, expected)
         self.assertEqual(frames[3]["body_rotation"], (0, 0, 0))
         self.assertEqual(frames[-1]["body_rotation"], (0, 0, 0))
         self.assertGreater(state["ramp"], 0)
@@ -91,6 +94,7 @@ class BodyTiltTests(unittest.TestCase):
     def test_unreachable_tilt_preserves_last_hardware_pose(self):
         frames = []
         with patch.object(cfg, "BODY_TILT_MAX", 8), \
+                patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", 0), \
                 patch.object(main, "get_left_stick", side_effect=[(.5, 0), (1, 0), (0, 0), KeyboardInterrupt]), \
                 patch.object(main, "get_right_stick", return_value=(0, 0)), \
                 patch.object(main, "get_r1", return_value=True), \

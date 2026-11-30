@@ -13,20 +13,34 @@ from simulator import simulate, world_point
 
 
 class GaitTests(unittest.TestCase):
-    def test_crawl_lifts_one_leg_in_order_and_trot_lifts_diagonal_pairs(self):
-        for gait, expected in (("crawl", [{"lf"}, {"lr"}, {"rf"}, {"rr"}]),
-                               ("trot", [{"lf", "rr"}, {"lf", "rr"},
-                                         {"lr", "rf"}, {"lr", "rf"}])):
-            for phase, lifted in zip((.125, .375, .625, .875), expected):
+    def test_lifted_legs_follow_phase_offsets(self):
+        # Mid-swing of each leg: exactly the legs sharing its offset are in the air.
+        for gait in cfg.GAITS:
+            settings = gait_settings(gait)
+            offsets = settings["phase_offsets"]
+            for name, offset in offsets.items():
+                phase = (settings["swing_ratio"] / 2 - offset) % 1
                 frame = calculate_frame(phase, 1, gait=gait)
-                self.assertEqual({name for name, leg in frame["legs"].items()
-                                  if leg["target"][2] > cfg.z_height + 1e-8}, lifted)
+                with self.subTest(gait=gait, leg=name):
+                    self.assertEqual({n for n, leg in frame["legs"].items()
+                                      if leg["target"][2] > cfg.z_height + 1e-8},
+                                     {n for n, o in offsets.items() if o == offset})
+        # The configured patterns: crawl lifts one leg at a time, trot diagonal pairs.
+        crawl = gait_settings("crawl")["phase_offsets"]
+        self.assertEqual(len(set(crawl.values())), 4)
+        trot = gait_settings("trot")["phase_offsets"]
+        self.assertEqual(trot["lf"], trot["rr"])
+        self.assertEqual(trot["rf"], trot["lr"])
+        self.assertNotEqual(trot["lf"], trot["rf"])
 
     def test_crawl_turns_follow_swing_and_stance_durations(self):
         center = body_center()
         settings = gait_settings("crawl")
+        ratio = settings["swing_ratio"]
         for name in cfg.LEGS:
-            for local_phase, elapsed_phase, progress in ((0, .125, .5), (.25, .375, -.5)):
+            # Half of swing turns +1/2 of the step angle, half of stance -1/2.
+            for local_phase, elapsed_phase, progress in ((0, ratio / 2, .5),
+                                                         (ratio, (1 - ratio) / 2, -.5)):
                 phase = (local_phase - settings["phase_offsets"][name]) % 1
                 frames = [calculate_frame(p % 1, 1, turn=1, gait="crawl")
                           for p in (phase, phase + elapsed_phase)]
@@ -97,17 +111,23 @@ class GaitTests(unittest.TestCase):
             state = {k: frame[k] for k in ("gait", "requested_gait", "previous_gait_button")}
             self.assertEqual(frame["gait"], expected)
 
-    def test_crawl_odometry_uses_three_support_feet(self):
+    def test_crawl_odometry_uses_stance_feet(self):
+        settings = gait_settings("crawl")
         state = {"gait": "crawl", "requested_gait": "crawl"}
         for _ in range(200):
             frame = simulate({**state, "x": 1, "step_length": 40})
             contacts = frame["odometry"]["contacts"]
-            self.assertEqual(len(contacts), 3)
+            swinging = {name for name, offset in settings["phase_offsets"].items()
+                        if (frame["sample_phase"] + offset) % 1 < settings["swing_ratio"]}
+            self.assertEqual(set(contacts), set(cfg.LEGS) - swinging)
+            self.assertGreaterEqual(len(contacts), 3)
             for name in contacts:
                 self.assertAlmostEqual(frame["legs"][name]["target"][2], cfg.z_height)
             state = {k: frame[k] for k in ("gait", "requested_gait", "phase", "ramp",
                                            "direction", "turn", "odometry")}
-        self.assertGreater(frame["odometry"]["position"][0] - body_center()[0], 50)
+        # Each cycle travels one stride; allow for the ramp-up.
+        cycles = 200 * .02 * cfg.crawl_gait_speed
+        self.assertGreater(frame["odometry"]["position"][0] - body_center()[0], .75 * 40 * cycles)
 
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):

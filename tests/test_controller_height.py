@@ -23,9 +23,10 @@ class ControllerHeightTests(unittest.TestCase):
         controller.get_numbuttons.return_value = 0
         self.assertEqual(get_dpad_vertical(controller), 0)
 
-    def run_loop(self, directions, height=-40):
+    def run_loop(self, directions, limits=None):
+        """Foot heights sent by main.py, starting from the configured z_height."""
         frames = []
-        with patch.object(cfg, 'z_height', height), \
+        with patch.object(cfg, 'HEIGHT_LIMITS', limits or cfg.HEIGHT_LIMITS), \
                 patch.object(main, 'get_left_stick', return_value=(0, 0)), \
                 patch.object(main, 'get_right_stick', return_value=(0, 0)), \
                 patch.object(main, 'get_r1', return_value=False), \
@@ -38,12 +39,15 @@ class ControllerHeightTests(unittest.TestCase):
         return [frame['legs']['lf']['target'][2] for frame in frames]
 
     def test_press_hold_release_and_reverse(self):
+        # Up lowers z (body rises); one change per press.
+        h, step = cfg.z_height, cfg.HEIGHT_STEP
         self.assertEqual(self.run_loop([1, 1, 0, 1, 0, -1]),
-                         [-40, -45, -45, -45, -50, -50, -45])
+                         [h, h - step, h - step, h - step, h - 2 * step, h - 2 * step, h - step])
 
     def test_height_limits(self):
-        self.assertEqual(self.run_loop([1], cfg.HEIGHT_LIMITS[0]), [-150, -150])
-        self.assertEqual(self.run_loop([-1], cfg.HEIGHT_LIMITS[1]), [-20, -20])
+        h = cfg.z_height
+        self.assertEqual(self.run_loop([1], (h, h + 100)), [h, h])
+        self.assertEqual(self.run_loop([-1], (h - 100, h)), [h, h])
 
 
 if __name__ == '__main__':
