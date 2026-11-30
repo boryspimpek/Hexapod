@@ -73,7 +73,13 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
     # Automatic CoM shift (robot axes, Y left) adds to the manual body pose.
     com_plan = None
     if ramp and settings.get("com_shift"):
-        com_plan = plan_com_shift(phase, settings, foot_xy, (center_x, center_y))
+        # Everything foot_xy depends on: the cycle plan is computed once per key.
+        cache_key = (step_length * ramp, tuple(direction), turn * ramp, turn_step_angle,
+                     x_offset_front, y_offset_front, x_offset_rear, y_offset_rear,
+                     tuple((name, tuple(cfg.p_start[name][:2]),
+                            tuple(cfg.LEG_ORIGINS[name][:2])) for name in cfg.LEGS))
+        com_plan = plan_com_shift(phase, settings, foot_xy, (center_x, center_y),
+                                  cache_key=cache_key)
         shift_x, shift_left = (ramp * v for v in com_plan["shift"])
     else:
         shift_x = shift_left = 0.0

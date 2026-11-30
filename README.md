@@ -89,10 +89,15 @@ Both gaits shift the body to keep the center of mass (CoM) over the support
 trajectories are known in advance, so for every swing the planner computes
 where the CoM may stand: in crawl, the support triangle of the three stance
 feet over the whole swing, shrunk by `COM_MARGIN`; in trot, the diagonal
-support line, which the CoM follows. The body moves only while all four feet
-are on the ground (minimum-jerk profile), so the gait needs such a phase
-between swings. `COM_SHIFT_MAX` limits the shift; `COM_CENTER_PULL` trades
-less body motion (0) against targets closer to the center. The shift adapts to
+support line, which the CoM follows. In crawl the body sways continuously
+through the whole cycle: the shift is a periodic C1 curve of cubic Bézier
+segments (each swing and each four-foot phase split into short pieces), every
+control point inside its piece's allowed region, so the whole curve stays
+there too; the control points minimize acceleration, with `SMOOTH_VELOCITY`
+limiting overshoot. In trot the body moves only while all four feet are on the
+ground (minimum-jerk profile). Both need such a phase between swings.
+`COM_SHIFT_MAX` limits the shift; `COM_CENTER_PULL` trades less body motion
+(0) against a path closer to the center. The shift adapts to
 step length, direction, turning and foot offsets, ramps in/out with walking,
 and manual R1 body translation adds to it. Inverse body compensation keeps the
 ground foot targets fixed. The CoM is the geometric body center; there is no

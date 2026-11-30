@@ -90,6 +90,23 @@ class ComShiftTests(unittest.TestCase):
                     self.assertLessEqual(math.hypot(*shift[:2]), cfg.COM_SHIFT_MAX + 1e-9)
                     previous = shift
 
+    def test_crawl_body_keeps_moving_during_swing(self):
+        """Crawl: korpus nie stoi w oknie unoszenia, a przyspieszenie jest małe.
+
+        Poprzedni planer (postój w oknie + minimum-jerk w przerwie) miał przy
+        chodzie w bok drugą różnicę ok. 0.27 mm na 1/400 cyklu.
+        """
+        start, end, _ = swing_windows(gait_settings("crawl"))[0]
+        for direction in ((1, 0), (0, 1)):
+            window = [calculate_frame((start + (end - start) * i / 10) % 1, 1, direction,
+                                      gait="crawl")["com_shift"] for i in range(11)]
+            self.assertGreater(math.dist(window[0], window[-1]), 1.0, direction)
+            cycle = [calculate_frame(i / 400, 1, direction, gait="crawl")["com_shift"]
+                     for i in range(400)]
+            accel = max(math.hypot(*(cycle[(i + 1) % 400][k] - 2 * cycle[i][k] + cycle[i - 1][k]
+                                     for k in range(2))) for i in range(400))
+            self.assertLess(accel, .2, direction)
+
     def test_ramp_scales_shift_and_disabled_gait_stays_centered(self):
         full = calculate_frame(.1, 1, (1, 0), gait="crawl")["com_shift"]
         self.assertGreater(math.hypot(*full[:2]), 1)
