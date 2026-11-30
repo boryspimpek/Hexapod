@@ -333,6 +333,7 @@ function drawFrame(frame) {
     leg.footMesh.position.copy(points[3]);
     leg.footMesh.material = limited ? unreachableFootMaterial : footMaterial;
     leg.target.position.set(...result.target_world);
+    leg.target.visible = frame.mode !== "servos";  // no IK target in the Servos mode
   });
   const support = frame.support;
   drawSupport(support);
@@ -760,9 +761,158 @@ marginChart.addEventListener("pointermove", event => {
 });
 marginChart.addEventListener("pointerleave", () => { chartHover = null; drawMarginChart(); });
 
+// --- Servos mode: one slider per servo, values are ESP commands. ---
+// The server owns the slider state (shared by all tabs) and, when "Send to
+// robot" is on, streams it to the ESP. Walk mode never sends anything.
+let mode = "walk";
+let lastWalkFrame = null;
+const servoRows = {};          // id -> {spec, row, range, number, logical}
+const pendingTargets = {};     // slider changes not yet sent
+const servoOps = [];           // queued POSTs: [{path, body}]
+const servoSend = document.getElementById("servo-send");
+const servoStatus = document.getElementById("servo-status");
+// Sliders show logical angles (no trim, no inversion: same on every leg);
+// the server and the ESP still work in servo commands.
+const logicalAngle = (spec, command) =>
+  spec.inverted ? 180 - (command - spec.trim) : command - spec.trim;
+const commandAngle = (spec, logical) =>
+  spec.inverted ? 180 - logical + spec.trim : logical + spec.trim;
+const logicalRange = spec => {
+  const [a, b] = [logicalAngle(spec, spec.min), logicalAngle(spec, spec.max)];
+  return [Math.min(a, b), Math.max(a, b)];
+};
+
+async function loadServos() {
+  const response = await fetch("/api/servos", {signal: AbortSignal.timeout(3000)});
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const config = await response.json();
+  document.getElementById("servo-esp").textContent = `ESP ${config.esp}`;
+  document.getElementById("servo-speed").textContent = config.max_speed;
+  const container = document.getElementById("servo-sliders");
+  for (const leg of Object.keys(LEGS)) {
+    const group = document.createElement("div");
+    group.className = "servo-leg";
+    group.innerHTML = `<h3>${leg.toUpperCase()}</h3>`;
+    for (const spec of config.servos.filter(s => s.leg === leg)) {
+      const row = document.createElement("div");
+      row.className = "servo-row" + (spec.active ? "" : " inactive");
+      const id = `servo-${spec.id}`;
+      const [lo, hi] = logicalRange(spec);
+      row.innerHTML = `<label for="${id}">${spec.joint} <small>#${spec.id} · ${lo}–${hi}°${
+        spec.inverted ? " · inv" : ""}${spec.trim ? ` · trim ${spec.trim > 0 ? "+" : ""}${spec.trim}` : ""}${
+        spec.active ? "" : " · inactive"}</small></label>
+        <input type="number" min="${lo}" max="${hi}" step="0.1" aria-label="${leg} ${spec.joint} logical angle">
+        <input type="range" id="${id}" min="${lo}" max="${hi}" step="0.1">
+        <span class="servo-logical"></span>`;
+      const [number, range] = [row.querySelector('input[type="number"]'), row.querySelector('input[type="range"]')];
+      const entry = servoRows[spec.id] = {spec, row, range, number, logical: row.querySelector(".servo-logical")};
+      const apply = logical => {
+        if (!Number.isFinite(logical)) return;
+        const value = clamp(commandAngle(spec, clamp(logical, lo, hi)), spec.min, spec.max);
+        pendingTargets[spec.id] = value;
+        showServoValue(entry, value);
+      };
+      range.addEventListener("input", () => apply(Number(range.value)));
+      number.addEventListener("change", () => apply(Number(number.value)));
+      showServoValue(entry, config.start[spec.id]);
+      group.appendChild(row);
+    }
+    container.appendChild(group);
+  }
+}
+function showServoValue(entry, command, current = command) {
+  const {spec} = entry;
+  const logical = logicalAngle(spec, command);
+  if (document.activeElement !== entry.number) entry.number.value = logical.toFixed(1);
+  if (document.activeElement !== entry.range || !(spec.id in pendingTargets)) entry.range.value = logical;
+  const moving = Math.abs(current - command) > 0.05
+    ? ` · now ${logicalAngle(spec, current).toFixed(1)}°` : "";
+  entry.logical.textContent = `command ${command.toFixed(1)}°${moving}`;
+  entry.row.classList.toggle("limited", command <= spec.min + 1e-6 || command >= spec.max - 1e-6);
+}
+function updateServoPanel(frame) {
+  for (const [id, entry] of Object.entries(servoRows)) {
+    if (id in pendingTargets) continue;  // the user's newer value wins
+    showServoValue(entry, frame.servo_target[id], frame.servo_current[id]);
+  }
+  if (!servoOps.some(op => op.path === "/api/servos/sending")) servoSend.checked = frame.sending;
+}
+function showServoError(message) {
+  servoStatus.textContent = message;
+  servoStatus.hidden = !message;
+}
+function setMode(next) {
+  if (next === mode) return;
+  mode = next;
+  document.querySelectorAll('input[name="app-mode"]').forEach(input => { input.checked = input.value === mode; });
+  document.querySelectorAll(".walk-only").forEach(el => { el.hidden = mode !== "walk"; });
+  document.querySelectorAll(".servo-only").forEach(el => { el.hidden = mode !== "servos"; });
+  keys.clear();
+  showServoError("");
+  if (mode === "servos") {
+    servoOps.length = 0;
+    // Sliders start from the pose the Walk mode is showing right now.
+    if (lastWalkFrame) {
+      const legs = Object.fromEntries(Object.entries(lastWalkFrame.legs)
+        .map(([name, leg]) => [name, leg.geometric_angles]));
+      servoOps.push({path: "/api/servos/load-pose", body: {legs}});
+    }
+  } else {
+    // Walk never drives the robot: stop sending right away.
+    servoSend.checked = false;
+    fetch("/api/servos/sending", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({enabled: false})}).catch(() => {});
+  }
+}
+document.querySelectorAll('input[name="app-mode"]').forEach(input =>
+  input.addEventListener("change", () => { setMode(input.value); input.blur(); }));
+servoSend.addEventListener("change", () => {
+  showServoError("");
+  servoOps.push({path: "/api/servos/sending", body: {enabled: servoSend.checked}});
+});
+document.getElementById("servo-start-pose").addEventListener("click", () => {
+  for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
+  servoOps.push({path: "/api/servos/start-pose", body: {}});
+});
+
+async function servoTick() {
+  let op = servoOps.shift();
+  if (!op && Object.keys(pendingTargets).length) {
+    const angles = {...pendingTargets};
+    for (const id of Object.keys(angles)) delete pendingTargets[id];
+    op = {path: "/api/servos/targets", body: {angles}};
+  }
+  op = op || {path: "/api/servos/frame", body: {}};
+  const response = await fetch(op.path, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({...op.body, odometry: state.odometry, gait: state.gait}),
+    signal: AbortSignal.timeout(3000)});
+  const frame = await response.json();
+  if (!response.ok) {
+    if (op.path === "/api/servos/sending") servoSend.checked = false;
+    // Show the problem in the Servos panel and keep the preview running.
+    showServoError(frame.error || `HTTP ${response.status}`);
+    return;
+  }
+  if (mode !== "servos") return;
+  updateServoPanel(frame);
+  drawFrame(frame);
+}
+
 // One request at a time; each tab owns its motion state. Fixed 20 ms robot timestep.
 async function tick() {
   const started = performance.now();
+  if (mode === "servos") {
+    try {
+      await servoTick();
+    } catch (error) {
+      status.className = "warning"; status.hidden = false;
+      status.textContent = `Simulation error: ${error.message}`;
+    } finally {
+      setTimeout(tick, Math.max(0, 20 - (performance.now() - started)));
+    }
+    return;
+  }
   const requestVersion = resetVersion;
   const requestedGait = state.requested_gait;
   try {
@@ -772,7 +922,8 @@ async function tick() {
       signal: AbortSignal.timeout(3000)});
     const frame = await response.json();
     if (!response.ok) throw new Error(frame.error || `HTTP ${response.status}`);
-    if (requestVersion !== resetVersion) return;
+    if (requestVersion !== resetVersion || mode !== "walk") return;
+    lastWalkFrame = frame;
     const latestRequestedGait = state.requested_gait;
     state = {odometry: frame.odometry,
              gait: frame.gait,
@@ -803,7 +954,7 @@ function animate() {
   if (!canvas.hidden) renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
-loadParameters().then(tick).catch(error => {
+loadParameters().then(loadServos).then(tick).catch(error => {
   status.className = "warning"; status.hidden = false;
   status.textContent = `Simulation error: ${error.message}. Reload to retry.`;
 });

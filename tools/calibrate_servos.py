@@ -5,6 +5,7 @@ import math
 from robot import config as cfg
 from robot.motion import JOINT_NAMES, calculate_frame
 from robot.servos import JOINTS, apply_offsets, limit_angle
+from robot.link_lock import RobotLinkBusy, acquire_robot_link
 from robot.transport import open_socket, send_servos
 
 
@@ -77,8 +78,10 @@ def run(sock):
 
 def main():
     try:
-        with open_socket() as sock:
+        with acquire_robot_link(), open_socket() as sock:
             run(sock)
+    except RobotLinkBusy as error:
+        raise SystemExit(str(error)) from error
     except (OSError, ValueError) as error:
         raise SystemExit(f"Błąd kalibracji: {error}") from error
 

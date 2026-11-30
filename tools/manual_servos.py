@@ -4,6 +4,7 @@ import math
 import socket
 from robot.config import LIMITS
 from robot.servos import JOINTS, limit_angle
+from robot.link_lock import RobotLinkBusy, acquire_robot_link
 from robot.transport import open_socket, send_servos
 
 
@@ -48,7 +49,11 @@ def run(sock):
 
 def main():
     try:
-        with open_socket(timeout=1.0) as sock:
+        link = acquire_robot_link()
+    except RobotLinkBusy as error:
+        raise SystemExit(str(error)) from error
+    try:
+        with link, open_socket(timeout=1.0) as sock:
             run(sock)
     except (KeyboardInterrupt, EOFError):
         print("\nZakończono.")

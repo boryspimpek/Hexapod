@@ -8,6 +8,7 @@ from robot.joystick import (open_controller, get_left_stick, get_right_stick,
                             get_rest_button, get_walk_button, close_controller)
 from robot.gait import next_gait
 from robot.motion import JOINT_NAMES, calculate_frame, initial_state, step_motion
+from robot.link_lock import RobotLinkBusy, acquire_robot_link
 from robot.servos import apply_offsets
 from robot.transport import open_socket, send_servos
 
@@ -252,9 +253,13 @@ def main_loop(controller, sock):
         time.sleep(cfg.LOOP_INTERVAL)
 
 def main():
+    try:
+        link = acquire_robot_link()  # symulator / narzędzia nie mogą wtedy wysyłać
+    except RobotLinkBusy as error:
+        raise SystemExit(str(error)) from error
     controller = open_controller()
     try:
-        with open_socket() as sock:
+        with link, open_socket() as sock:
             main_loop(controller, sock)
     except KeyboardInterrupt:
         pass

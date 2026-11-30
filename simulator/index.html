@@ -8,7 +8,17 @@
 <aside id="panel">
 <header class="panel-header"><h1>S9-404</h1><p class="sub">Quadruped robot simulator</p></header>
 <p id="status" role="status">Connecting...</p>
-<section class="panel-section" aria-labelledby="stability-heading">
+<div class="view-mode app-mode" role="radiogroup" aria-label="Mode"><label><input type="radio" name="app-mode" value="walk" checked> Walk</label><label><input type="radio" name="app-mode" value="servos"> Servos</label></div>
+<section class="panel-section servo-only" aria-labelledby="servo-heading" hidden>
+<h2 id="servo-heading">Servos <span class="unit">logical angle °</span></h2>
+<label class="gait-toggle send-toggle"><input id="servo-send" type="checkbox"> Send to robot <span class="unit" id="servo-esp"></span></label>
+<p class="servo-note">Off: preview only. On: the robot moves to this pose, then follows the sliders at <span id="servo-speed"></span>°/s. main.py and tools/ cannot run meanwhile.</p>
+<p id="servo-status" class="warning" hidden></p>
+<button id="servo-start-pose" class="panel-button" type="button">Start pose</button>
+<p class="angle-legend servo-legend">Slider = logical angle (no trim, no inversion; same on every leg, as in the Walk table). Small print: command sent to ESP.</p>
+<div id="servo-sliders"></div>
+</section>
+<section class="panel-section walk-only" aria-labelledby="stability-heading">
 <h2 id="stability-heading">Stability <span class="unit" id="chart-title">vs gait phase</span></h2>
 <canvas id="margin-chart" aria-label="Wykres stabilności w funkcji fazy chodu"></canvas>
 <table id="stability-stats"><caption id="stats-caption">Walk to collect data</caption><tbody>
@@ -23,13 +33,13 @@
 <p class="support-legend"><span class="ok">■</span> stable <span class="near">■</span> margin &lt; 10 mm or line <span class="out">■</span> CoM outside</p>
 <button id="reset-position" type="button">Reset position</button>
 </section>
-<section class="panel-section" aria-labelledby="gait-heading">
+<section class="panel-section walk-only" aria-labelledby="gait-heading">
 <h2 id="gait-heading">Gait parameters</h2>
 <label for="gait-select">Gait</label>
 <select id="gait-select" aria-label="Gait"></select>
 <div id="gait-parameters"></div>
 </section>
-<section class="panel-section" aria-labelledby="angles-heading">
+<section class="panel-section walk-only" aria-labelledby="angles-heading">
 <h2 id="angles-heading">Joint angles <span class="unit">°</span></h2>
 <p class="angle-legend">Requested → after limit; Δ = limit adjustment.</p>
 <table id="tbl"><thead><tr><th>Leg</th><th>coxa</th><th>femur</th><th>tibia</th></tr></thead><tbody></tbody></table>

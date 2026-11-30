@@ -2,13 +2,15 @@
 Pomarańczowy: osiągnięty limit serwa. Turkusowy pierścień: zadana pozycja stopy. 
 Bryła korpusu jest przybliżona; mocowania pochodzą z LEG_ORIGINS.
 Podgląd wszystkich 12 serw. main.py wysyła. 
-Symulator nie łączy się z robotem.
+Tryb Walk nie łączy się z robotem. Tryb Servos (suwaki serw) wysyła do ESP
+tylko po włączeniu "Send to robot" i zajmuje wtedy łącze (robot/link_lock.py).
 Parametry chodu można zmieniać na żywo w panelu symulatora.
 Model pokazuje kinematykę bez fizyki i kolizji."""
 
 import argparse
 import json
 import math
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,6 +21,8 @@ from robot.body import body_center, pose_point
 from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric
+from robot.link_lock import RobotLinkBusy
+from robot.servo_driver import ServoDriver, command_to_geometric, servo_specs
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
 PARAMETER_SPECS = {
@@ -178,8 +182,80 @@ def simulate(data):
     return frame
 
 
+def manual_frame(snapshot, odometry=None, gait=None):
+    """Klatka trybu Servos w tym samym formacie co simulate().
+
+    Kąty liczone z bieżących komend (bez trimu i inwersji), korpus poziomy,
+    podłoże na wysokości najniższej stopy. Przechyłu korpusu, który na
+    prawdziwym robocie wywołają stopy na różnych wysokościach, nie modelujemy.
+    """
+    gait = cfg.DEFAULT_GAIT if gait is None else gait
+    gait_settings(gait)
+    current, target = snapshot["current"], snapshot["target"]
+    legs, servos = {}, {}
+    for name, joints in cfg.LEGS.items():
+        geometric, limited = [], []
+        for joint in JOINT_NAMES:
+            sid = joints[joint][cfg.SERVO_ID]
+            lo, hi = joints[joint][cfg.LIMITS]
+            command = current[sid]
+            servos[sid] = command
+            geometric.append(command_to_geometric(sid, command))
+            limited.append(command <= lo + 1e-6 or command >= hi - 1e-6)
+        points = joint_points(name, geometric)
+        angles = dict(zip(JOINT_NAMES, geometric))
+        legs[name] = {"points": points, "requested_angles": angles,
+                      "geometric_angles": angles, "limited": limited,
+                      "target_world": points[3]}
+    ground = min(leg["points"][3][2] for leg in legs.values())
+    dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
+                       - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
+    center = body_center()
+    frame = {
+        "mode": "servos", "legs": legs, "servos": servos,
+        "body_rotation": (0.0, 0.0, 0.0), "body_offset": (0.0, 0.0, 0.0),
+        "body": {"center": center, "size": (dimensions[0] + 30, dimensions[1], 30),
+                 "nose": (center[0] + dimensions[0] / 2 + 15, center[1], center[2])},
+        "origins": {name: world_point(name, (0, 0, 0)) for name in cfg.LEGS},
+        "ground": ground, "reference_center": center,
+        "odometry": read_odometry(odometry),
+        "gait": gait, "phase": 0.0, "ramp": 0.0, "sample_phase": 0.0,
+        "servo_current": {str(s): a for s, a in current.items()},
+        "servo_target": {str(s): a for s, a in target.items()},
+        "sending": snapshot["sending"],
+        "moving": any(abs(current[s] - target[s]) > 1e-6 for s in current),
+    }
+    frame["support"] = support_state(
+        {name: leg["points"][3] for name, leg in legs.items()}, ground, center)
+    frame["support"]["metric"] = stability_metric(gait_settings(gait))
+    return frame
+
+
+SERVO_DRIVER = ServoDriver()
+
+
+def servo_request(path, data, driver=SERVO_DRIVER):
+    """Obsługa POST /api/servos/*; zwraca klatkę trybu Servos."""
+    if path == "/api/servos/targets":
+        driver.set_targets(data.get("angles"))
+    elif path == "/api/servos/start-pose":
+        driver.load_start_pose()
+    elif path == "/api/servos/load-pose":
+        driver.load_geometric_pose(data.get("legs"))
+    elif path == "/api/servos/sending":
+        if type(data.get("enabled")) is not bool:
+            raise ValueError("enabled: oczekiwano true/false")
+        driver.set_sending(data["enabled"])
+    elif path != "/api/servos/frame":
+        raise LookupError(path)
+    return manual_frame(driver.snapshot(), data.get("odometry"), data.get("gait"))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/api/servos":
+            self.respond(200, json.dumps(servo_specs()).encode(), "application/json")
+            return
         if self.path == "/api/gaits":
             self.respond(200, json.dumps({"names": list(cfg.GAITS),
                                          "default": cfg.DEFAULT_GAIT}).encode(), "application/json")
@@ -196,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, (ASSETS / asset[0]).read_bytes(), asset[1])
 
     def do_POST(self):
-        if self.path != "/api/frame":
+        if self.path != "/api/frame" and not self.path.startswith("/api/servos/"):
             self.send_error(404)
             return
         try:
@@ -206,7 +282,16 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Oczekiwano obiektu JSON")
-            self.respond(200, json.dumps(simulate(data)).encode(), "application/json")
+            frame = (simulate(data) if self.path == "/api/frame"
+                     else servo_request(self.path, data))
+            self.respond(200, json.dumps(frame).encode(), "application/json")
+        except LookupError:
+            self.send_error(404)
+        except RobotLinkBusy as error:
+            self.respond(409, json.dumps({"error": str(error)}).encode(), "application/json")
+        except OSError as error:
+            self.respond(500, json.dumps({"error": f"Gniazdo UDP: {error}"}).encode(),
+                         "application/json")
         except (ValueError, TypeError) as error:
             self.respond(400, json.dumps({"error": str(error)}).encode(), "application/json")
 
@@ -227,10 +312,16 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    stop = threading.Event()
+    servo_loop = threading.Thread(target=SERVO_DRIVER.run, args=(stop,), daemon=True)
+    servo_loop.start()
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
+        servo_loop.join(1.0)
+        SERVO_DRIVER.close()
         server.server_close()

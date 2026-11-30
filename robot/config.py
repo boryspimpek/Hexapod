@@ -186,6 +186,14 @@ LOOP_INTERVAL = 0.02  # odstęp między iteracjami pętli [s]
 
 ACTIVE_SERVO_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 
+# Lokalny port blokady: tylko jeden program naraz wysyła komendy do ESP
+# (main.py, symulator w trybie Servos, tools/). Zob. robot/link_lock.py.
+LINK_LOCK_PORT = 8899
+
+# Symulator, tryb Servos: maksymalna prędkość dojazdu serwa do suwaka [°/s].
+# Działa tak samo w podglądzie i na robocie.
+SERVO_PANEL_MAX_SPEED = 120.0
+
 
 
 
