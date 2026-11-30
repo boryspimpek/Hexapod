@@ -23,7 +23,8 @@ class BodyTiltTests(unittest.TestCase):
                         tilted = calculate_frame(**gait, body_roll=roll, body_pitch=pitch,
                                                  body_x=body_x, body_y=body_y)
                         for name, leg in tilted["legs"].items():
-                            expected = world_point(name, baseline["legs"][name]["target"])
+                            expected = world_point(name, baseline["legs"][name]["target"],
+                                                   baseline["body_offset"])
                             self.assert_point_equal(world_point(name, leg["target"],
                                                     tilted["body_offset"], tilted["body_rotation"]),
                                                     expected)

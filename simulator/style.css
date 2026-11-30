@@ -333,6 +333,7 @@ th:first-child {
 .support-legend .ok {color: var(--accent);}
 .support-legend .near {color: #ffb347;}
 .support-legend .out {color: var(--warning);}
+.support-legend .plan {color: #c7a6ff;}
 
 #topview {
   position: fixed;

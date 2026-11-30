@@ -162,16 +162,21 @@ LEG_PHASE_OFFSET = {
 }
 
 # Wybór chodu i część cyklu spędzona z nogą w powietrzu.
+# com_shift: automatyczne przesuwanie środka ciężkości nad podparcie
+# (robot/com_planner.py). Wymaga chwili, gdy wszystkie nogi stoją na ziemi.
 GAITS = {
-    "trot": {"swing_ratio": 0.3, "phase_offsets": LEG_PHASE_OFFSET},
+    "trot": {"swing_ratio": 0.3, "com_shift": True, "phase_offsets": LEG_PHASE_OFFSET},
     "crawl": {
         "swing_ratio": 0.15,
-        # Przesunięcie korpusu przeciwnie do unoszonej nogi [mm]:
-        # (przód/tył, lewo/prawo). (0.0, 0.0) wyłącza efekt.
-        "body_shift": (30.0, 30.0),
+        "com_shift": True,
         "phase_offsets": {"lf": 0.0, "lr": 0.25, "rf": 0.5, "rr": 0.75},
     },
 }
+
+# Planer CoM (gaity z "com_shift": True).
+COM_MARGIN = 15.0  # docelowa odległość CoM od krawędzi trójkąta podparcia [mm]
+COM_SHIFT_MAX = 50.0  # maksymalne automatyczne przesunięcie korpusu [mm]
+COM_CENTER_PULL = 0.5  # 0 = jak najmniej ruchu korpusu, więcej = cele bliżej środka
 
 DEFAULT_GAIT = "trot"
 GAIT_CYCLE = ("trot", "crawl")

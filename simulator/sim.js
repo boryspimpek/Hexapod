@@ -74,6 +74,7 @@ Object.values(LEGS).forEach((leg) => {
 
 // Support polygon and CoM projection (drawn in robot frame, on the ground plane).
 const SUPPORT_COLORS = {ok: 0x35d0ba, near: 0xffb347, out: 0xff6b57};
+const COM_PLAN_COLOR = "#c7a6ff";  // planner region and target (2D view)
 const supportGroup = new THREE.Group();
 robotModel.add(supportGroup);
 const overlay = {transparent: true, depthWrite: false};
@@ -554,6 +555,15 @@ function drawTopView(frame) {
       g.globalAlpha = 0.22; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
     }
     g.lineWidth = support.polygon.length === 2 ? 4 : 2; g.strokeStyle = color; g.stroke();
+  }
+  // CoM planner: allowed region of the current (or next) swing, dashed, and its target.
+  const plan = frame.com_plan;
+  if (plan) {
+    g.setLineDash([5, 4]); g.strokeStyle = COM_PLAN_COLOR; g.lineWidth = 1.5;
+    path(plan.region, plan.region.length >= 3); g.stroke(); g.setLineDash([]);
+    const target = toView(plan.target);
+    g.fillStyle = COM_PLAN_COLOR;
+    g.beginPath(); g.arc(sx(target), sy(target), full ? 5 : 4, 0, 2 * Math.PI); g.fill();
   }
   // Path of the CoM projection, above the body.
   if (full && comTrail.length > 1) {

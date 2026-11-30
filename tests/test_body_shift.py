@@ -24,8 +24,11 @@ class BodyShiftTests(unittest.TestCase):
                         for actual, expected in zip(leg["target_world"], before["target_world"]):
                             self.assertAlmostEqual(actual, expected)
                         origin = cfg.LEG_ORIGINS[name]
-                        self.assertEqual(frame["origins"][name],
-                                         [origin[0] + dx, origin[1] + dy, origin[2]])
+                        auto = frame["com_shift"]  # planer CoM dodaje się do ręcznego
+                        for actual, expected in zip(frame["origins"][name],
+                                                    [origin[0] + dx + auto[0],
+                                                     origin[1] + dy + auto[1], origin[2]]):
+                            self.assertAlmostEqual(actual, expected)
                         self.assertEqual(leg["points"][0], frame["origins"][name])
                     self.assertEqual(frame["phase"], baseline["phase"])
                     self.assertEqual(frame["ramp"], baseline["ramp"])
