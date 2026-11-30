@@ -490,3 +490,23 @@ th:first-child {
 .servo-row.inactive {opacity: 0.45;}
 .panel-section p.servo-pose {margin: 0 0 10px; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums;}
 .panel-section p.servo-pose.warning {color: var(--warning);}
+
+/* --- Saved poses --- */
+.pose-library {margin: 14px 0 4px; padding-top: 10px; border-top: 1px solid var(--line);}
+.pose-library h3 {margin: 0 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em;}
+.pose-row {display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px;}
+.pose-row input[type="text"], .pose-row select {flex: 1; min-width: 0;}
+.pose-row input, .pose-row select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+}
+.pose-row input[type="number"] {width: 64px; text-align: right; font-variant-numeric: tabular-nums;}
+.pose-row input:focus-visible, .pose-row select:focus-visible {outline: none; border-color: var(--accent);}
+.pose-row .panel-button {padding: 6px 10px;}
+.pose-row .panel-button:disabled {opacity: 0.45; cursor: default;}
+.pose-row #pose-play {margin-left: auto;}
+.panel-section p#pose-notice {margin: 0; min-height: 1em;}

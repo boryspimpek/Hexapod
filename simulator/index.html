@@ -16,6 +16,13 @@
 <p id="servo-status" class="warning" hidden></p>
 <p id="servo-pose" class="servo-pose"></p>
 <button id="servo-start-pose" class="panel-button" type="button">Start pose</button>
+<div class="pose-library" aria-labelledby="pose-heading">
+<h3 id="pose-heading">Saved poses <span class="unit">poses.json · logical angles</span></h3>
+<div class="pose-row"><input id="pose-name" type="text" maxlength="40" placeholder="Pose name" aria-label="Pose name"><button id="pose-save" class="panel-button" type="button">Save</button></div>
+<div class="pose-row"><select id="pose-select" aria-label="Saved pose"></select><button id="pose-delete" class="panel-button" type="button">Delete</button></div>
+<div class="pose-row"><label for="pose-duration">Transition</label><input id="pose-duration" type="number" min="0" max="30" step="0.1" value="1.0"> <span class="unit">s</span><button id="pose-play" class="panel-button" type="button">Go to pose</button></div>
+<p id="pose-notice" class="servo-note" role="status"></p>
+</div>
 <p class="angle-legend servo-legend">Slider = logical angle (no trim, no inversion; same on every leg, as in the Walk table). Small print: command sent to ESP.</p>
 <div id="servo-sliders"></div>
 </section>

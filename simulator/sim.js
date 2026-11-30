@@ -893,6 +893,55 @@ document.getElementById("servo-start-pose").addEventListener("click", () => {
   servoOps.push({path: "/api/servos/start-pose", body: {}});
 });
 
+// --- Saved poses (poses.json on the server, logical angles). ---
+const poseName = document.getElementById("pose-name");
+const poseSelect = document.getElementById("pose-select");
+const poseNotice = document.getElementById("pose-notice");
+let poseNames = [];
+function showPoses(names) {
+  const selected = poseSelect.value;
+  poseNames = names;
+  poseSelect.innerHTML = names.length
+    ? names.map(() => "<option></option>").join("")
+    : `<option value="">(no saved poses)</option>`;
+  names.forEach((name, i) => { poseSelect.options[i].value = name; poseSelect.options[i].textContent = name; });
+  if (names.includes(selected)) poseSelect.value = selected;
+  for (const id of ["pose-delete", "pose-play"]) document.getElementById(id).disabled = !names.length;
+}
+async function loadPoses() {
+  const response = await fetch("/api/poses", {signal: AbortSignal.timeout(3000)});
+  const data = await response.json();
+  if (!response.ok) { showServoError(data.error || `HTTP ${response.status}`); showPoses([]); return; }
+  showPoses(data.poses);
+}
+// Slider moves not yet sent must reach the server before the pose is saved.
+function flushPendingTargets() {
+  if (!Object.keys(pendingTargets).length) return;
+  const angles = {...pendingTargets};
+  for (const id of Object.keys(angles)) delete pendingTargets[id];
+  servoOps.push({path: "/api/servos/targets", body: {angles}});
+}
+document.getElementById("pose-save").addEventListener("click", () => {
+  const name = poseName.value.trim();
+  if (!name) { poseName.focus(); return; }
+  if (poseNames.includes(name) && !confirm(`Overwrite pose "${name}"?`)) return;
+  flushPendingTargets();
+  servoOps.push({path: "/api/servos/save-pose", body: {name}});
+  poseSelect.value = name;
+});
+document.getElementById("pose-delete").addEventListener("click", () => {
+  const name = poseSelect.value;
+  if (name && confirm(`Delete pose "${name}"?`)) servoOps.push({path: "/api/servos/delete-pose", body: {name}});
+});
+document.getElementById("pose-play").addEventListener("click", () => {
+  const name = poseSelect.value;
+  if (!name) return;
+  for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
+  const duration = Number(document.getElementById("pose-duration").value);
+  servoOps.push({path: "/api/servos/play-pose",
+                 body: {name, duration: Number.isFinite(duration) ? Math.max(0, duration) : 1}});
+});
+
 async function servoTick() {
   let op = servoOps.shift();
   if (!op && Object.keys(pendingTargets).length) {
@@ -912,6 +961,11 @@ async function servoTick() {
     showServoError(frame.error || `HTTP ${response.status}`);
     return;
   }
+  if (frame.poses) {
+    showPoses(frame.poses);
+    if (op.path === "/api/servos/save-pose") poseSelect.value = op.body.name.trim();
+  }
+  if (frame.notice) { showServoError(""); poseNotice.textContent = frame.notice; }
   if (mode !== "servos") return;
   updateServoPanel(frame);
   drawFrame(frame);
@@ -973,7 +1027,7 @@ function animate() {
   if (!canvas.hidden) renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
-loadParameters().then(loadServos).then(tick).catch(error => {
+loadParameters().then(loadServos).then(loadPoses).then(tick).catch(error => {
   status.className = "warning"; status.hidden = false;
   status.textContent = `Simulation error: ${error.message}. Reload to retry.`;
 });

@@ -13,7 +13,7 @@ import time
 from . import config as cfg
 from .link_lock import acquire_robot_link
 from .motion import JOINT_NAMES, calculate_frame
-from .servos import JOINTS, correct_angle, limit_angle
+from .servos import JOINTS, apply_offsets, correct_angle, limit_angle
 from .transport import open_socket, send_servos
 
 
@@ -27,6 +27,12 @@ def command_to_geometric(servo_id, command):
 def start_pose():
     """Komendy pozycji startowej z configu (IK, inwersja, trim, limity)."""
     return dict(calculate_frame()["servos"])
+
+
+def smoothstep(t):
+    """0..1 -> 0..1 z zerową prędkością na początku i końcu."""
+    t = min(1.0, max(0.0, t))
+    return t * t * (3.0 - 2.0 * t)
 
 
 def move_toward(current, target, max_step):
@@ -67,6 +73,7 @@ class ServoDriver:
         self.clock = clock
         self.target = start_pose()
         self.current = dict(self.target)
+        self.transition = None  # {"start", "end", "elapsed", "duration"} z move_to
         self.link = self.sock = None
         self.last_poll = clock()
         self.mutex = threading.Lock()
@@ -88,11 +95,44 @@ class ServoDriver:
                 raise ValueError(f"Serwo {sid}: kąt musi być skończoną liczbą")
             parsed[sid] = limit_angle(sid, float(value))
         with self.mutex:
+            self.transition = None  # ręczny suwak przerywa odtwarzanie
             self.target.update(parsed)
 
     def load_start_pose(self):
         with self.mutex:
+            self.transition = None
             self.target = start_pose()
+
+    def geometric_to_commands(self, legs):
+        """{noga: {staw: kąt logiczny}} -> ({id: komenda}, [przycięte stawy])."""
+        commands, clamped = {}, []
+        for leg, angles in legs.items():
+            for joint in JOINT_NAMES:
+                sid = cfg.LEGS[leg][joint][cfg.SERVO_ID]
+                commands[sid] = correct_angle(sid, angles[joint])
+                if abs(commands[sid] - apply_offsets(sid, angles[joint])) > 0.05:
+                    clamped.append(f"{leg}/{joint}")
+        return commands, clamped
+
+    def move_to(self, legs, duration):
+        """Zsynchronizowane przejście do pozycji z kątów logicznych.
+
+        Wszystkie serwa ruszają i kończą razem (smoothstep), w czasie
+        `duration`, wydłużonym tak, by żadne serwo nie przekroczyło max_speed.
+        Zwraca (faktyczny czas [s], lista stawów przyciętych do limitów).
+        """
+        if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
+            raise ValueError("duration: oczekiwano liczby sekund >= 0")
+        commands, clamped = self.geometric_to_commands(legs)
+        with self.mutex:
+            start = dict(self.current)
+            largest = max(abs(commands[sid] - start[sid]) for sid in commands)
+            # smoothstep ma w połowie 1.5x średnią prędkość
+            duration = max(float(duration), 1.5 * largest / self.max_speed)
+            self.target.update(commands)
+            self.transition = {"start": start, "end": dict(self.target),
+                               "elapsed": 0.0, "duration": duration}
+        return duration, clamped
 
     def load_geometric_pose(self, legs):
         """Ustaw cel i bieżącą pozycję od razu z kątów logicznych (np. z trybu Walk).
@@ -114,6 +154,7 @@ class ServoDriver:
         with self.mutex:
             if self.link is not None:
                 raise ValueError("Najpierw wyłącz wysyłanie do robota")
+            self.transition = None
             self.target.update(commands)
             self.current.update(commands)
 
@@ -151,8 +192,18 @@ class ServoDriver:
         """Przesuń bieżące komendy w stronę celów; wyślij je, jeśli łącze aktywne."""
         max_step = self.max_speed * max(0.0, elapsed)
         with self.mutex:
-            for sid, target in self.target.items():
-                self.current[sid] = move_toward(self.current[sid], target, max_step)
+            move = self.transition
+            if move is not None:
+                move["elapsed"] += max(0.0, elapsed)
+                t = 1.0 if move["duration"] <= 0 else move["elapsed"] / move["duration"]
+                s = smoothstep(t)
+                for sid, end in move["end"].items():
+                    self.current[sid] = move["start"][sid] + (end - move["start"][sid]) * s
+                if t >= 1.0:
+                    self.transition = None
+            else:
+                for sid, target in self.target.items():
+                    self.current[sid] = move_toward(self.current[sid], target, max_step)
             if self.link is not None and self.clock() - self.last_poll > self.WATCHDOG_SECONDS:
                 self._close_link()
                 print("Tryb Servos: brak karty symulatora — wysyłanie wyłączone.", flush=True)
@@ -178,4 +229,5 @@ class ServoDriver:
             if poll:
                 self.last_poll = self.clock()
             return {"current": dict(self.current), "target": dict(self.target),
-                    "sending": self.link is not None}
+                    "sending": self.link is not None,
+                    "playing": self.transition is not None}

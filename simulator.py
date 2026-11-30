@@ -23,6 +23,7 @@ from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
 from robot.servo_driver import ServoDriver, command_to_geometric, servo_specs
+from robot import poses as pose_library
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
 PARAMETER_SPECS = {
@@ -243,6 +244,7 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         "servo_current": {str(s): a for s, a in current.items()},
         "servo_target": {str(s): a for s, a in target.items()},
         "sending": snapshot["sending"],
+        "playing": snapshot.get("playing", False),
         "moving": any(abs(current[s] - target[s]) > 1e-6 for s in current),
     }
     frame["support"] = support_state(
@@ -254,9 +256,31 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
 SERVO_DRIVER = ServoDriver()
 
 
-def servo_request(path, data, driver=SERVO_DRIVER):
+def target_geometric(driver):
+    """Bieżące cele suwaków jako kąty logiczne {noga: {staw: kąt}}."""
+    target = driver.snapshot(poll=False)["target"]
+    return {leg: {joint: command_to_geometric(joints[joint][cfg.SERVO_ID],
+                                              target[joints[joint][cfg.SERVO_ID]])
+                  for joint in JOINT_NAMES}
+            for leg, joints in cfg.LEGS.items()}
+
+
+def servo_request(path, data, driver=SERVO_DRIVER, poses_file=None):
     """Obsługa POST /api/servos/*; zwraca klatkę trybu Servos."""
-    if path == "/api/servos/targets":
+    extra = {}
+    if path == "/api/servos/save-pose":
+        poses = pose_library.save_pose(data.get("name"), target_geometric(driver), poses_file)
+        extra = {"poses": sorted(poses), "notice": f"Saved pose {data['name'].strip()!r}"}
+    elif path == "/api/servos/delete-pose":
+        poses = pose_library.delete_pose(data.get("name"), poses_file)
+        extra = {"poses": sorted(poses), "notice": f"Deleted pose {data['name']!r}"}
+    elif path == "/api/servos/play-pose":
+        name = data.get("name")
+        duration, clamped = driver.move_to(pose_library.get_pose(name, poses_file),
+                                           data.get("duration", 1.0))
+        extra = {"notice": f"Moving to {name!r} in {duration:.1f} s"
+                 + (f" · clamped to limits: {', '.join(clamped)}" if clamped else "")}
+    elif path == "/api/servos/targets":
         driver.set_targets(data.get("angles"))
     elif path == "/api/servos/start-pose":
         driver.load_start_pose()
@@ -271,6 +295,7 @@ def servo_request(path, data, driver=SERVO_DRIVER):
     frame = manual_frame(driver.snapshot(), data.get("odometry"), data.get("gait"),
                          getattr(driver, "contacts", None))
     driver.contacts = frame["support"]["feet"]  # pamięć postawy (wspólna dla kart)
+    frame.update(extra)
     return frame
 
 
@@ -285,6 +310,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/parameters":
             self.respond(200, json.dumps(parameter_specs()).encode(), "application/json")
+            return
+        if self.path == "/api/poses":
+            try:
+                names = sorted(pose_library.load_poses())
+            except ValueError as error:
+                self.respond(400, json.dumps({"error": str(error)}).encode(), "application/json")
+                return
+            self.respond(200, json.dumps({"poses": names}).encode(), "application/json")
             return
         files = {"/": ("index.html", "text/html"), "/sim.js": ("sim.js", "text/javascript"),
                  "/style.css": ("style.css", "text/css")}
