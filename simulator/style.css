@@ -487,3 +487,5 @@ th:first-child {
 .servo-row.limited .servo-logical,
 .servo-row.limited label {color: var(--warning);}
 .servo-row.inactive {opacity: 0.45;}
+.panel-section p.servo-pose {margin: 0 0 10px; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums;}
+.panel-section p.servo-pose.warning {color: var(--warning);}

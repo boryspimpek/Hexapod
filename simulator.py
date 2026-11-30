@@ -20,7 +20,7 @@ from robot.motion import step_motion, JOINT_NAMES
 from robot.body import body_center, pose_point
 from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
-from robot.stability import support_state, stability_metric
+from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
 from robot.servo_driver import ServoDriver, command_to_geometric, servo_specs
 
@@ -182,17 +182,18 @@ def simulate(data):
     return frame
 
 
-def manual_frame(snapshot, odometry=None, gait=None):
+def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
     """Klatka trybu Servos w tym samym formacie co simulate().
 
-    Kąty liczone z bieżących komend (bez trimu i inwersji), korpus poziomy,
-    podłoże na wysokości najniższej stopy. Przechyłu korpusu, który na
-    prawdziwym robocie wywołają stopy na różnych wysokościach, nie modelujemy.
+    Kąty liczone z bieżących komend (bez trimu i inwersji). Przechył korpusu
+    wynika z tego, na których stopach sztywny robot stanąłby na płaskiej
+    podłodze (resting_pose: CoM = środek geometryczny, bez ugięć serw,
+    poślizgu i dynamiki). Środek korpusu zostaje w miejscu, podłoga pod stopami.
     """
     gait = cfg.DEFAULT_GAIT if gait is None else gait
     gait_settings(gait)
     current, target = snapshot["current"], snapshot["target"]
-    legs, servos = {}, {}
+    legs, servos, geometry = {}, {}, {}
     for name, joints in cfg.LEGS.items():
         geometric, limited = [], []
         for joint in JOINT_NAMES:
@@ -202,21 +203,30 @@ def manual_frame(snapshot, odometry=None, gait=None):
             servos[sid] = command
             geometric.append(command_to_geometric(sid, command))
             limited.append(command <= lo + 1e-6 or command >= hi - 1e-6)
-        points = joint_points(name, geometric)
+        geometry[name] = geometric
         angles = dict(zip(JOINT_NAMES, geometric))
-        legs[name] = {"points": points, "requested_angles": angles,
-                      "geometric_angles": angles, "limited": limited,
-                      "target_world": points[3]}
-    ground = min(leg["points"][3][2] for leg in legs.values())
+        legs[name] = {"requested_angles": angles, "geometric_angles": angles,
+                      "limited": limited}
+    center = body_center()
+    pose = resting_pose({name: joint_points(name, angles)[3]
+                         for name, angles in geometry.items()}, center,
+                        previous=previous_contacts)
+    rotation = (pose["roll"], pose["pitch"], 0.0)
+    for name, leg in legs.items():
+        leg["points"] = joint_points(name, geometry[name], (0, 0, 0), rotation)
+        leg["target_world"] = leg["points"][3]
+    ground = min(legs[name]["points"][3][2] for name in pose["contacts"] or legs)
     dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
                        - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
-    center = body_center()
     frame = {
         "mode": "servos", "legs": legs, "servos": servos,
-        "body_rotation": (0.0, 0.0, 0.0), "body_offset": (0.0, 0.0, 0.0),
+        "body_rotation": rotation, "body_offset": (0.0, 0.0, 0.0),
         "body": {"center": center, "size": (dimensions[0] + 30, dimensions[1], 30),
-                 "nose": (center[0] + dimensions[0] / 2 + 15, center[1], center[2])},
-        "origins": {name: world_point(name, (0, 0, 0)) for name in cfg.LEGS},
+                 "nose": pose_point((center[0] + dimensions[0] / 2 + 15, center[1], center[2]),
+                                    (0, 0, 0), *rotation[:2])},
+        "origins": {name: world_point(name, (0, 0, 0), (0, 0, 0), rotation)
+                    for name in cfg.LEGS},
+        "tipping": pose["tipping"],
         "ground": ground, "reference_center": center,
         "odometry": read_odometry(odometry),
         "gait": gait, "phase": 0.0, "ramp": 0.0, "sample_phase": 0.0,
@@ -248,7 +258,10 @@ def servo_request(path, data, driver=SERVO_DRIVER):
         driver.set_sending(data["enabled"])
     elif path != "/api/servos/frame":
         raise LookupError(path)
-    return manual_frame(driver.snapshot(), data.get("odometry"), data.get("gait"))
+    frame = manual_frame(driver.snapshot(), data.get("odometry"), data.get("gait"),
+                         getattr(driver, "contacts", None))
+    driver.contacts = frame["support"]["feet"]  # pamięć postawy (wspólna dla kart)
+    return frame
 
 
 class Handler(BaseHTTPRequestHandler):

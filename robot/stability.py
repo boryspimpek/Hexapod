@@ -96,3 +96,70 @@ def support_state(feet, ground, com):
             "margin": margin,
             "stable": kind == "polygon" and margin is not None and margin > 0,
             "warning_margin": cfg.STABILITY_WARNING_MARGIN}
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def resting_pose(feet, com, tolerance=None, previous=None):
+    """Postawa sztywnego robota na płaskiej podłodze dla zadanych stóp.
+
+    feet: {name: (x, y, z)} pozycje stóp w osiach korpusu (korpus poziomy);
+    com: środek ciężkości w tych samych osiach. Podłogą może być płaszczyzna
+    przez trzy stopy, pod którą nie wystaje żadna inna; robot staje na tej,
+    nad którą leży CoM (największy margines). Bez ugięć serw, poślizgu i
+    dynamiki. Zwraca roll/pitch [°] w konwencji robot.body (te same, którymi
+    obraca pose_point), stopy w kontakcie, margines i flagę "tipping", gdy
+    CoM nie mieści się nad żadną płaszczyzną (robot by się przewrócił).
+    previous: stopy podparcia z poprzedniej klatki. Gdy możliwe są dwie
+    stabilne postawy (kiwający się stół), robot zostaje przy tej, w której
+    już stoi, i przeskakuje dopiero, gdy przestaje być stabilna.
+    """
+    previous = set(previous or ())
+    tolerance = cfg.CONTACT_TOLERANCE if tolerance is None else tolerance
+    names = list(feet)
+    best = None
+    for i, a in enumerate(names):
+        for j in range(i + 1, len(names)):
+            for k in range(j + 1, len(names)):
+                pa, pb, pc = feet[a], feet[names[j]], feet[names[k]]
+                normal = _cross(_sub(pb, pa), _sub(pc, pa))
+                length = math.sqrt(_dot(normal, normal))
+                if length < 1e-9:
+                    continue  # stopy współliniowe
+                normal = tuple(v / length for v in normal)
+                if _dot(normal, _sub(com, pa)) < 0:
+                    normal = tuple(-v for v in normal)  # normalna w stronę korpusu
+                heights = {n: _dot(normal, _sub(p, pa)) for n, p in feet.items()}
+                if min(heights.values()) < -1e-6:
+                    continue  # inna stopa wystaje pod płaszczyznę
+                contacts = [n for n in names if heights[n] <= tolerance]
+                # Baza 2D w płaszczyźnie; CoM rzutowany wzdłuż normalnej (pionu).
+                u = _sub(pb, pa)
+                u_len = math.sqrt(_dot(u, u))
+                u = tuple(v / u_len for v in u)
+                v = _cross(normal, u)
+                flat = lambda p: (_dot(_sub(p, pa), u), _dot(_sub(p, pa), v))
+                margin = stability_margin(convex_hull([flat(feet[n]) for n in contacts]), flat(com))
+                score = (margin > 0, len(previous & set(contacts)), margin)
+                if best is None or score > best["score"]:
+                    best = {"normal": normal, "contacts": contacts, "margin": margin,
+                            "score": score}
+    if best is None:
+        return {"roll": 0.0, "pitch": 0.0, "contacts": [], "margin": None, "tipping": True}
+    nx, ny, nz = best["normal"]
+    # rotate_body: najpierw Rx(roll), potem Ry(pitch); szukamy R·n = (0, 0, 1).
+    roll = math.atan2(ny, nz)
+    pitch = math.atan2(-nx, math.hypot(ny, nz))
+    return {"roll": math.degrees(roll), "pitch": math.degrees(pitch),
+            "contacts": [n for n in names if n in best["contacts"]],
+            "margin": best["margin"], "tipping": best["margin"] <= 0}

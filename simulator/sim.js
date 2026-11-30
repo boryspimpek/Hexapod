@@ -771,6 +771,7 @@ const pendingTargets = {};     // slider changes not yet sent
 const servoOps = [];           // queued POSTs: [{path, body}]
 const servoSend = document.getElementById("servo-send");
 const servoStatus = document.getElementById("servo-status");
+const servoPose = document.getElementById("servo-pose");
 // Sliders show logical angles (no trim, no inversion: same on every leg);
 // the server and the ESP still work in servo commands.
 const logicalAngle = (spec, command) =>
@@ -836,6 +837,13 @@ function updateServoPanel(frame) {
     showServoValue(entry, frame.servo_target[id], frame.servo_current[id]);
   }
   if (!servoOps.some(op => op.path === "/api/servos/sending")) servoSend.checked = frame.sending;
+  // Body tilt from the feet: where a rigid robot would come to rest on flat ground.
+  const [roll, pitch] = frame.body_rotation;
+  const feet = frame.support.feet.map(name => name.toUpperCase()).join(" ");
+  servoPose.textContent = frame.tipping
+    ? "Would tip over: CoM is outside every support triangle."
+    : `Resting on ${feet} · roll ${roll.toFixed(1)}° · pitch ${pitch.toFixed(1)}°`;
+  servoPose.classList.toggle("warning", frame.tipping);
 }
 function showServoError(message) {
   servoStatus.textContent = message;
