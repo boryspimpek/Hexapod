@@ -782,6 +782,9 @@ const servoOps = [];           // queued POSTs: [{path, body}]
 const servoSend = document.getElementById("servo-send");
 const servoStatus = document.getElementById("servo-status");
 const servoPose = document.getElementById("servo-pose");
+const heightRange = document.getElementById("body-height");
+const heightNumber = document.getElementById("body-height-number");
+let pendingHeight = null;      // body height change not yet sent [mm]
 // Sliders show logical angles (no trim, no inversion: same on every leg);
 // the server and the ESP still work in servo commands.
 const logicalAngle = (spec, command) =>
@@ -820,6 +823,7 @@ async function loadServos() {
       const apply = logical => {
         if (!Number.isFinite(logical)) return;
         const value = clamp(commandAngle(spec, clamp(logical, lo, hi)), spec.min, spec.max);
+        flushPendingHeight();
         pendingTargets[spec.id] = value;
         showServoValue(entry, value);
       };
@@ -847,6 +851,8 @@ function updateServoPanel(frame) {
     showServoValue(entry, frame.servo_target[id], frame.servo_current[id]);
   }
   if (!servoOps.some(op => op.path === "/api/servos/sending")) servoSend.checked = frame.sending;
+  if (pendingHeight === null && !servoOps.some(op => op.path === "/api/servos/height"))
+    showHeight(frame.height_offset ?? 0);
   // Body tilt from the feet: where a rigid robot would come to rest on flat ground.
   const [roll, pitch] = frame.body_rotation;
   const feet = frame.support.feet.map(name => name.toUpperCase()).join(" ");
@@ -869,6 +875,7 @@ function setMode(next) {
   showServoError("");
   if (mode === "servos") {
     servoOps.length = 0;
+    pendingHeight = null;
     // Sliders start from the pose the Walk mode is showing right now.
     if (lastWalkFrame) {
       const legs = Object.fromEntries(Object.entries(lastWalkFrame.legs)
@@ -888,8 +895,28 @@ servoSend.addEventListener("change", () => {
   showServoError("");
   servoOps.push({path: "/api/servos/sending", body: {enabled: servoSend.checked}});
 });
+// Body height: one slider lifts/lowers the body over the feet (server-side FK -> IK).
+function showHeight(offset) {
+  if (document.activeElement !== heightRange) heightRange.value = offset;
+  if (document.activeElement !== heightNumber) heightNumber.value = Math.round(offset);
+}
+function setHeight(offset) {
+  if (!Number.isFinite(offset)) return;
+  offset = clamp(Math.round(offset), Number(heightRange.min), Number(heightRange.max));
+  flushPendingTargets();  // servo slider moves made before this one go first
+  pendingHeight = offset;
+  showHeight(offset);
+}
+function flushPendingHeight() {
+  if (pendingHeight === null) return;
+  servoOps.push({path: "/api/servos/height", body: {offset: pendingHeight}});
+  pendingHeight = null;
+}
+heightRange.addEventListener("input", () => setHeight(Number(heightRange.value)));
+heightNumber.addEventListener("change", () => setHeight(Number(heightNumber.value)));
 document.getElementById("servo-start-pose").addEventListener("click", () => {
   for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
+  pendingHeight = null;
   servoOps.push({path: "/api/servos/start-pose", body: {}});
 });
 
@@ -926,6 +953,7 @@ document.getElementById("pose-save").addEventListener("click", () => {
   if (!name) { poseName.focus(); return; }
   if (poseNames.includes(name) && !confirm(`Overwrite pose "${name}"?`)) return;
   flushPendingTargets();
+  flushPendingHeight();
   servoOps.push({path: "/api/servos/save-pose", body: {name}});
   poseSelect.value = name;
 });
@@ -937,6 +965,7 @@ document.getElementById("pose-play").addEventListener("click", () => {
   const name = poseSelect.value;
   if (!name) return;
   for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
+  pendingHeight = null;
   const duration = Number(document.getElementById("pose-duration").value);
   servoOps.push({path: "/api/servos/play-pose",
                  body: {name, duration: Number.isFinite(duration) ? Math.max(0, duration) : 1}});
@@ -944,6 +973,10 @@ document.getElementById("pose-play").addEventListener("click", () => {
 
 async function servoTick() {
   let op = servoOps.shift();
+  if (!op && pendingHeight !== null) {
+    op = {path: "/api/servos/height", body: {offset: pendingHeight}};
+    pendingHeight = null;
+  }
   if (!op && Object.keys(pendingTargets).length) {
     const angles = {...pendingTargets};
     for (const id of Object.keys(angles)) delete pendingTargets[id];

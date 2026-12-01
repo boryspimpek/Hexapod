@@ -23,6 +23,12 @@
 <div class="pose-row"><label for="pose-duration">Transition</label><input id="pose-duration" type="number" min="0" max="30" step="0.1" value="1.0"> <span class="unit">s</span><button id="pose-play" class="panel-button" type="button">Go to pose</button></div>
 <p id="pose-notice" class="servo-note" role="status"></p>
 </div>
+<div class="servo-row body-height-row">
+<label for="body-height">Body height <small>mm · relative to the current pose · + up / − down</small></label>
+<input id="body-height-number" type="number" min="-120" max="120" step="1" value="0" aria-label="Body height offset in mm">
+<input id="body-height" type="range" min="-120" max="120" step="1" value="0">
+<span class="servo-logical">Moves all feet together (IK), like the D-pad in Walk. Resets to 0 after any other change.</span>
+</div>
 <p class="angle-legend servo-legend">Slider = logical angle (no trim, no inversion; same on every leg, as in the Walk table). Small print: command sent to ESP.</p>
 <div id="servo-sliders"></div>
 </section>

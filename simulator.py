@@ -246,6 +246,7 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         "sending": snapshot["sending"],
         "playing": snapshot.get("playing", False),
         "moving": any(abs(current[s] - target[s]) > 1e-6 for s in current),
+        "height_offset": snapshot.get("height_offset", 0.0),
     }
     frame["support"] = support_state(
         {name: leg["points"][3] for name, leg in legs.items()}, ground, center)
@@ -280,6 +281,10 @@ def servo_request(path, data, driver=SERVO_DRIVER, poses_file=None):
                                            data.get("duration", 1.0))
         extra = {"notice": f"Moving to {name!r} in {duration:.1f} s"
                  + (f" · clamped to limits: {', '.join(clamped)}" if clamped else "")}
+    elif path == "/api/servos/height":
+        clamped = driver.set_height(data.get("offset"))
+        if clamped:
+            extra = {"notice": f"Body height: clamped to limits: {', '.join(clamped)}"}
     elif path == "/api/servos/targets":
         driver.set_targets(data.get("angles"))
     elif path == "/api/servos/start-pose":

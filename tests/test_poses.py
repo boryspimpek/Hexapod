@@ -147,3 +147,50 @@ class SimulatorPoseEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BodyHeightTests(unittest.TestCase):
+    def feet(self, driver):
+        from robot.kinematics import forward_kinematics
+        return {leg: forward_kinematics([a[j] for j in JOINT_NAMES], cfg.l_coxa, cfg.l_femur,
+                                        cfg.l_tibia, mount_angle=cfg.COXA_MOUNT_ANGLES[leg])[3]
+                for leg, a in geometric(driver).items()}
+
+    def test_raises_body_keeping_feet_in_place(self):
+        driver = make_driver()
+        before = self.feet(driver)
+        self.assertEqual(driver.set_height(20), [])
+        after = self.feet(driver)
+        for leg in before:
+            self.assertAlmostEqual(after[leg][0], before[leg][0], delta=0.2)
+            self.assertAlmostEqual(after[leg][1], before[leg][1], delta=0.2)
+            self.assertAlmostEqual(after[leg][2], before[leg][2] - 20, delta=0.2)
+        self.assertEqual(driver.snapshot(poll=False)["height_offset"], 20.0)
+
+    def test_offset_is_relative_to_base_and_zero_restores_it(self):
+        driver = make_driver()
+        start = driver.snapshot(poll=False)["target"]
+        driver.set_height(-15)
+        driver.set_height(10)
+        driver.set_height(0)
+        for sid, angle in driver.snapshot(poll=False)["target"].items():
+            self.assertAlmostEqual(angle, start[sid], delta=0.1)
+
+    def test_other_changes_reset_base(self):
+        driver = make_driver()
+        driver.set_height(15)
+        driver.load_start_pose()
+        self.assertEqual(driver.snapshot(poll=False)["height_offset"], 0.0)
+        self.assertIsNone(driver.height_base)
+
+    def test_unreachable_height_is_rejected_without_change(self):
+        driver = make_driver()
+        start = driver.snapshot(poll=False)["target"]
+        with self.assertRaises(ValueError):
+            driver.set_height(500)
+        self.assertEqual(driver.snapshot(poll=False)["target"], start)
+
+    def test_through_server(self):
+        driver = make_driver()
+        frame = simulator.servo_request("/api/servos/height", {"offset": 10}, driver)
+        self.assertEqual(frame["height_offset"], 10.0)

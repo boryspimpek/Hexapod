@@ -11,6 +11,7 @@ import threading
 import time
 
 from . import config as cfg
+from .kinematics import forward_kinematics, inverse_kinematics
 from .link_lock import acquire_robot_link
 from .motion import JOINT_NAMES, calculate_frame
 from .servos import JOINTS, apply_offsets, correct_angle, limit_angle
@@ -74,6 +75,8 @@ class ServoDriver:
         self.target = start_pose()
         self.current = dict(self.target)
         self.transition = None  # {"start", "end", "elapsed", "duration"} z move_to
+        # Suwak wysokości: pozycja bazowa (kąty logiczne) i przesunięcie korpusu [mm].
+        self.height_base, self.height_offset = None, 0.0
         self.link = self.sock = None
         self.last_poll = clock()
         self.mutex = threading.Lock()
@@ -96,11 +99,13 @@ class ServoDriver:
             parsed[sid] = limit_angle(sid, float(value))
         with self.mutex:
             self.transition = None  # ręczny suwak przerywa odtwarzanie
+            self._reset_height()
             self.target.update(parsed)
 
     def load_start_pose(self):
         with self.mutex:
             self.transition = None
+            self._reset_height()
             self.target = start_pose()
 
     def geometric_to_commands(self, legs):
@@ -129,10 +134,53 @@ class ServoDriver:
             largest = max(abs(commands[sid] - start[sid]) for sid in commands)
             # smoothstep ma w połowie 1.5x średnią prędkość
             duration = max(float(duration), 1.5 * largest / self.max_speed)
+            self._reset_height()
             self.target.update(commands)
             self.transition = {"start": start, "end": dict(self.target),
                                "elapsed": 0.0, "duration": duration}
         return duration, clamped
+
+    def _reset_height(self):
+        """Nowa pozycja z innego źródła: suwak wysokości liczy od niej od zera."""
+        self.height_base, self.height_offset = None, 0.0
+
+    def set_height(self, offset):
+        """Podnieś (+) / opuść (-) korpus o `offset` mm względem pozycji bazowej.
+
+        Bazą jest cel suwaków z chwili pierwszego ruchu suwaka wysokości; każda
+        inna zmiana celu (suwak serwa, poza, start) ustala nową bazę. Stopy
+        zostają w miejscu w XY, zmienia się tylko ich Z względem korpusu (FK -> IK),
+        jak przy zmianie wysokości D-padem w trybie Walk.
+        Zwraca listę stawów przyciętych do limitów; ValueError, gdy poza zasięgiem.
+        """
+        if type(offset) not in (int, float) or not math.isfinite(offset):
+            raise ValueError("offset: oczekiwano skończonej liczby [mm]")
+        with self.mutex:
+            base = self.height_base
+            target = dict(self.target)
+        if base is None:
+            base = {leg: {joint: command_to_geometric(joints[joint][cfg.SERVO_ID],
+                                                      target[joints[joint][cfg.SERVO_ID]])
+                          for joint in JOINT_NAMES}
+                    for leg, joints in cfg.LEGS.items()}
+        legs = {}
+        for leg, angles in base.items():
+            mount = cfg.COXA_MOUNT_ANGLES[leg]
+            x, y, z = forward_kinematics([angles[j] for j in JOINT_NAMES], cfg.l_coxa,
+                                         cfg.l_femur, cfg.l_tibia, mount_angle=mount)[3]
+            try:
+                solved = inverse_kinematics(x, y, z - offset, cfg.l_coxa, cfg.l_femur,
+                                            cfg.l_tibia, mount_angle=mount)
+            except ValueError:
+                raise ValueError(f"Wysokość {offset:+.0f} mm: noga {leg.upper()} "
+                                 "poza zasięgiem") from None
+            legs[leg] = dict(zip(JOINT_NAMES, solved))
+        commands, clamped = self.geometric_to_commands(legs)
+        with self.mutex:
+            self.transition = None
+            self.target.update(commands)
+            self.height_base, self.height_offset = base, float(offset)
+        return clamped
 
     def load_geometric_pose(self, legs):
         """Ustaw cel i bieżącą pozycję od razu z kątów logicznych (np. z trybu Walk).
@@ -155,6 +203,7 @@ class ServoDriver:
             if self.link is not None:
                 raise ValueError("Najpierw wyłącz wysyłanie do robota")
             self.transition = None
+            self._reset_height()
             self.target.update(commands)
             self.current.update(commands)
 
@@ -230,4 +279,5 @@ class ServoDriver:
                 self.last_poll = self.clock()
             return {"current": dict(self.current), "target": dict(self.target),
                     "sending": self.link is not None,
-                    "playing": self.transition is not None}
+                    "playing": self.transition is not None,
+                    "height_offset": self.height_offset}
