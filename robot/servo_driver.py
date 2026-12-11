@@ -14,6 +14,7 @@ from . import config as cfg
 from .kinematics import forward_kinematics, inverse_kinematics
 from .link_lock import acquire_robot_link
 from .motion import JOINT_NAMES, calculate_frame
+from .poses import leg_from_foot
 from .servos import JOINTS, apply_offsets, correct_angle, limit_angle
 from .transport import open_socket, send_servos
 
@@ -23,6 +24,17 @@ def command_to_geometric(servo_id, command):
     data = JOINTS[servo_id]
     angle = command - data[cfg.TRIM]
     return 180.0 - angle if data[cfg.INVERTED] else angle
+
+
+def command_feet(commands):
+    """Komendy serw {id: kąt} -> stopy {noga: [x, y, z]} w osiach celu IK nogi."""
+    feet = {}
+    for leg, joints in cfg.LEGS.items():
+        angles = [command_to_geometric(joints[j][cfg.SERVO_ID], commands[joints[j][cfg.SERVO_ID]])
+                  for j in JOINT_NAMES]
+        feet[leg] = list(forward_kinematics(angles, cfg.l_coxa, cfg.l_femur, cfg.l_tibia,
+                                            mount_angle=cfg.COXA_MOUNT_ANGLES[leg])[3])
+    return feet
 
 
 def start_pose():
@@ -75,13 +87,42 @@ class ServoDriver:
         self.target = start_pose()
         self.current = dict(self.target)
         self.transition = None  # {"start", "end", "elapsed", "duration"} z move_to
-        # Suwak wysokości: pozycja bazowa (kąty logiczne) i przesunięcie korpusu [mm].
-        self.height_base, self.height_offset = None, 0.0
+        self.sequence = None  # {"name", "steps": [(komendy, czas, pozycja)], "index"}
+        # Grupa "All legs": stopy bazowe {noga: [x, y, z]} i ich wspólne przesunięcie [mm].
+        self.offset_base, self.feet_offset = None, [0.0, 0.0, 0.0]
         self.link = self.sock = None
         self.last_poll = clock()
         self.mutex = threading.Lock()
 
     # --- sterowanie ---
+    def set_feet(self, feet):
+        """feet: {noga: [x, y, z]} w osiach celu IK nogi (jak "feet" w poses.json).
+
+        Kąty z IK. Noga ze stopą poza zasięgiem albo wymagającą kąta poza
+        limitem zostaje, gdzie była; zwraca {noga: komunikat} dla takich nóg.
+        Sprawdzana jest tylko przesuwana noga, nie pozostałe.
+        """
+        if not isinstance(feet, dict) or not feet:
+            raise ValueError("feet: oczekiwano niepustego obiektu {noga: [x, y, z]}")
+        commands, errors = {}, {}
+        for leg, point in feet.items():
+            if leg not in cfg.LEGS:
+                raise ValueError(f"Nieznana noga: {leg!r}")
+            try:
+                angles = leg_from_foot(leg, point)
+            except ValueError as error:
+                errors[leg] = str(error)
+                continue
+            for joint in JOINT_NAMES:
+                sid = cfg.LEGS[leg][joint][cfg.SERVO_ID]
+                commands[sid] = correct_angle(sid, angles[joint])
+        if commands:
+            with self.mutex:
+                self._stop_playback()
+                self._reset_offset()
+                self.target.update(commands)
+        return errors
+
     def set_targets(self, angles):
         """angles: {id: komenda}. Wartości poza limitem są przycinane."""
         if not isinstance(angles, dict) or not angles:
@@ -98,14 +139,14 @@ class ServoDriver:
                 raise ValueError(f"Serwo {sid}: kąt musi być skończoną liczbą")
             parsed[sid] = limit_angle(sid, float(value))
         with self.mutex:
-            self.transition = None  # ręczny suwak przerywa odtwarzanie
-            self._reset_height()
+            self._stop_playback()  # ręczny suwak przerywa odtwarzanie
+            self._reset_offset()
             self.target.update(parsed)
 
     def load_start_pose(self):
         with self.mutex:
-            self.transition = None
-            self._reset_height()
+            self._stop_playback()
+            self._reset_offset()
             self.target = start_pose()
 
     def geometric_to_commands(self, legs):
@@ -130,57 +171,93 @@ class ServoDriver:
             raise ValueError("duration: oczekiwano liczby sekund >= 0")
         commands, clamped = self.geometric_to_commands(legs)
         with self.mutex:
-            start = dict(self.current)
-            largest = max(abs(commands[sid] - start[sid]) for sid in commands)
-            # smoothstep ma w połowie 1.5x średnią prędkość
-            duration = max(float(duration), 1.5 * largest / self.max_speed)
-            self._reset_height()
-            self.target.update(commands)
-            self.transition = {"start": start, "end": dict(self.target),
-                               "elapsed": 0.0, "duration": duration}
+            self.sequence = None
+            duration = self._begin_move(commands, float(duration))
         return duration, clamped
 
-    def _reset_height(self):
-        """Nowa pozycja z innego źródła: suwak wysokości liczy od niej od zera."""
-        self.height_base, self.height_offset = None, 0.0
+    def play_sequence(self, name, steps):
+        """Odtwórz po kolei [(kąty logiczne, czas, nazwa pozycji)], raz.
 
-    def set_height(self, offset):
-        """Podnieś (+) / opuść (-) korpus o `offset` mm względem pozycji bazowej.
-
-        Bazą jest cel suwaków z chwili pierwszego ruchu suwaka wysokości; każda
-        inna zmiana celu (suwak serwa, poza, start) ustala nową bazę. Stopy
-        zostają w miejscu w XY, zmienia się tylko ich Z względem korpusu (FK -> IK),
-        jak przy zmianie wysokości D-padem w trybie Walk.
-        Zwraca listę stawów przyciętych do limitów; ValueError, gdy poza zasięgiem.
+        Każdy krok to przejście jak w move_to, od miejsca, w którym skończył
+        się poprzedni. Zwraca (liczba kroków, przycięte stawy "krok N: noga/staw").
         """
-        if type(offset) not in (int, float) or not math.isfinite(offset):
-            raise ValueError("offset: oczekiwano skończonej liczby [mm]")
+        if not steps:
+            raise ValueError("Sekwencja: brak kroków")
+        planned, clamped = [], []
+        for number, (legs, duration, pose) in enumerate(steps, 1):
+            if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
+                raise ValueError(f"Krok {number}: oczekiwano liczby sekund >= 0")
+            commands, limited = self.geometric_to_commands(legs)
+            planned.append((commands, float(duration), pose))
+            clamped += [f"{number}: {joint}" for joint in limited]
         with self.mutex:
-            base = self.height_base
+            self.sequence = {"name": name, "steps": planned, "index": 0}
+            self._begin_move(*planned[0][:2])
+        return len(planned), clamped
+
+    def stop(self):
+        """Zatrzymaj odtwarzanie tam, gdzie serwa są teraz."""
+        with self.mutex:
+            self._stop_playback()
+            self.target = dict(self.current)
+
+    def _begin_move(self, commands, duration):
+        """Start przejścia z bieżącej pozycji (mutex trzymany); zwraca faktyczny czas."""
+        start = dict(self.current)
+        largest = max(abs(commands[sid] - start[sid]) for sid in commands)
+        # smoothstep ma w połowie 1.5x średnią prędkość
+        duration = max(duration, 1.5 * largest / self.max_speed)
+        self._reset_offset()
+        self.target.update(commands)
+        self.transition = {"start": start, "end": dict(self.target),
+                           "elapsed": 0.0, "duration": duration}
+        return duration
+
+    def _stop_playback(self):
+        self.transition = self.sequence = None
+
+    def _reset_offset(self):
+        """Nowa pozycja z innego źródła: grupa "All legs" liczy od niej od zera."""
+        self.offset_base, self.feet_offset = None, [0.0, 0.0, 0.0]
+
+    def set_feet_offset(self, offset):
+        """Przesuń wszystkie stopy o [dx, dy, dz] mm (osie nóg) względem pozycji bazowej.
+
+        x: do przodu, y: na zewnątrz (szerzej), z: w górę (korpus w dół); tak samo
+        dla każdej nogi, jak suwaki XYZ. Bazą są stopy z chwili pierwszego ruchu;
+        każda inna zmiana celu (suwak, poza, start) ustala nową bazę. Wszystko albo
+        nic: ValueError z nazwą nogi, gdy któraś stopa wyjdzie poza zasięg lub limit.
+        """
+        if (not isinstance(offset, (list, tuple)) or len(offset) != 3
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in offset)):
+            raise ValueError("offset: oczekiwano [dx, dy, dz] w mm")
+        offset = [float(v) for v in offset]
+        with self.mutex:
+            base = self.offset_base
             target = dict(self.target)
         if base is None:
-            base = {leg: {joint: command_to_geometric(joints[joint][cfg.SERVO_ID],
-                                                      target[joints[joint][cfg.SERVO_ID]])
-                          for joint in JOINT_NAMES}
-                    for leg, joints in cfg.LEGS.items()}
-        legs = {}
-        for leg, angles in base.items():
-            mount = cfg.COXA_MOUNT_ANGLES[leg]
-            x, y, z = forward_kinematics([angles[j] for j in JOINT_NAMES], cfg.l_coxa,
-                                         cfg.l_femur, cfg.l_tibia, mount_angle=mount)[3]
+            base = command_feet(target)
+        commands = {}
+        for leg, (x, y, z) in base.items():
             try:
-                solved = inverse_kinematics(x, y, z - offset, cfg.l_coxa, cfg.l_femur,
-                                            cfg.l_tibia, mount_angle=mount)
-            except ValueError:
-                raise ValueError(f"Wysokość {offset:+.0f} mm: noga {leg.upper()} "
-                                 "poza zasięgiem") from None
-            legs[leg] = dict(zip(JOINT_NAMES, solved))
-        commands, clamped = self.geometric_to_commands(legs)
+                angles = leg_from_foot(leg, [x + offset[0], y + offset[1], z + offset[2]])
+            except ValueError as error:
+                shown = ", ".join(f"{v:+.0f}" for v in offset)
+                raise ValueError(f"All legs [{shown}] mm: {error}") from None
+            for joint in JOINT_NAMES:
+                sid = cfg.LEGS[leg][joint][cfg.SERVO_ID]
+                commands[sid] = correct_angle(sid, angles[joint])
         with self.mutex:
-            self.transition = None
+            self._stop_playback()
             self.target.update(commands)
-            self.height_base, self.height_offset = base, float(offset)
-        return clamped
+            self.offset_base, self.feet_offset = base, offset
+
+    def set_height(self, offset):
+        """Korpus w górę (+) / w dół (-) o `offset` mm: wszystkie stopy o -offset w z."""
+        if type(offset) not in (int, float) or not math.isfinite(offset):
+            raise ValueError("offset: oczekiwano skończonej liczby [mm]")
+        self.set_feet_offset([0.0, 0.0, -float(offset)])
+        return []
 
     def load_geometric_pose(self, legs):
         """Ustaw cel i bieżącą pozycję od razu z kątów logicznych (np. z trybu Walk).
@@ -202,8 +279,8 @@ class ServoDriver:
         with self.mutex:
             if self.link is not None:
                 raise ValueError("Najpierw wyłącz wysyłanie do robota")
-            self.transition = None
-            self._reset_height()
+            self._stop_playback()
+            self._reset_offset()
             self.target.update(commands)
             self.current.update(commands)
 
@@ -250,6 +327,7 @@ class ServoDriver:
                     self.current[sid] = move["start"][sid] + (end - move["start"][sid]) * s
                 if t >= 1.0:
                     self.transition = None
+                    self._next_sequence_step()
             else:
                 for sid, target in self.target.items():
                     self.current[sid] = move_toward(self.current[sid], target, max_step)
@@ -271,6 +349,17 @@ class ServoDriver:
             self.step(now - last)
             last = now
 
+    def _next_sequence_step(self):
+        """Po końcu przejścia: następny krok sekwencji albo jej koniec (mutex trzymany)."""
+        sequence = self.sequence
+        if sequence is None:
+            return
+        sequence["index"] += 1
+        if sequence["index"] >= len(sequence["steps"]):
+            self.sequence = None
+            return
+        self._begin_move(*sequence["steps"][sequence["index"]][:2])
+
     # --- odczyt ---
     def snapshot(self, poll=True):
         """Kopia stanu; poll=True odświeża watchdog (karta w trybie Servos żyje)."""
@@ -280,4 +369,9 @@ class ServoDriver:
             return {"current": dict(self.current), "target": dict(self.target),
                     "sending": self.link is not None,
                     "playing": self.transition is not None,
-                    "height_offset": self.height_offset}
+                    "sequence": None if self.sequence is None else {
+                        "name": self.sequence["name"], "step": self.sequence["index"] + 1,
+                        "count": len(self.sequence["steps"]),
+                        "pose": self.sequence["steps"][self.sequence["index"]][2]},
+                    "feet_offset": list(self.feet_offset),
+                    "height_offset": -self.feet_offset[2]}

@@ -22,7 +22,7 @@ from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
-from robot.servo_driver import ServoDriver, command_to_geometric, servo_specs
+from robot.servo_driver import ServoDriver, command_feet, command_to_geometric, servo_specs
 from robot import poses as pose_library
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
@@ -43,6 +43,30 @@ PARAMETER_SPECS = {
 def parameter_specs():
     return {name: {**spec, "default": getattr(cfg, name)}
             for name, spec in PARAMETER_SPECS.items()}
+
+
+def body_size():
+    """Wymiary prostopadłościanu korpusu [mm]: (długość, szerokość, grubość)."""
+    dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
+                       - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
+    return (dimensions[0] + 30, dimensions[1],
+            cfg.BODY_TOP_ABOVE_COXA + cfg.BODY_BOTTOM_BELOW_COXA)
+
+
+def body_box_center():
+    """Środek prostopadłościanu korpusu (do rysowania); nie jest na osi coxa,
+    gdy spód i góra są od niej w różnych odległościach. CoM zostaje w body_center()."""
+    cx, cy, cz = body_center()
+    return (cx, cy, cz + (cfg.BODY_TOP_ABOVE_COXA - cfg.BODY_BOTTOM_BELOW_COXA) / 2)
+
+
+def body_bottom_corners():
+    """Dolne narożniki korpusu w osiach korpusu: punkty podparcia, gdy leży na brzuchu."""
+    cx, cy, cz = body_center()
+    length, width, _ = body_size()
+    return {f"body_{x_name}{y_name}": (cx + x * length / 2, cy + y * width / 2,
+                                       cz - cfg.BODY_BOTTOM_BELOW_COXA)
+            for x_name, x in (("f", 1), ("r", -1)) for y_name, y in (("l", 1), ("r", -1))}
 
 
 def joint_points(name, angles, body_offset=(0, 0, 0), body_rotation=(0, 0, 0)):
@@ -166,13 +190,12 @@ def simulate(data):
         leg["target_world"] = world_point(name, leg["target"], body_offset, body_rotation)
         leg["limited"] = limited
     frame.update(state)
-    dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
-                       - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
+    size = body_size()
     center = body_center()
     frame["body"] = {
-        "center": pose_point(center, body_offset, *body_rotation[:2]),
-        "size": (dimensions[0] + 30, dimensions[1], 30),
-        "nose": pose_point((center[0] + dimensions[0] / 2 + 15, center[1], center[2]),
+        "center": pose_point(body_box_center(), body_offset, *body_rotation[:2]),
+        "size": size,
+        "nose": pose_point((center[0] + (size[0] - 30) / 2 + 15, center[1], center[2]),
                            body_offset, *body_rotation[:2]),
     }
     frame.update(origins={name: world_point(name, (0, 0, 0), body_offset, body_rotation)
@@ -183,7 +206,7 @@ def simulate(data):
     # CoM = geometric body center; contacts from the actual (limited) feet.
     frame["support"] = support_state(
         {name: leg["points"][3] for name, leg in frame["legs"].items()},
-        parameters["z_height"], frame["body"]["center"])
+        parameters["z_height"], pose_point(center, body_offset, *body_rotation[:2]))
     frame["support"]["metric"] = stability_metric(gait_settings(frame["gait"]))
     frame["odometry"] = advance_odometry(
         odometry, {name: leg["target_world"] for name, leg in frame["legs"].items()},
@@ -199,7 +222,8 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
     Kąty liczone z bieżących komend (bez trimu i inwersji). Przechył korpusu
     wynika z tego, na których stopach sztywny robot stanąłby na płaskiej
     podłodze (resting_pose: CoM = środek geometryczny, bez ugięć serw,
-    poślizgu i dynamiki). Środek korpusu zostaje w miejscu, podłoga pod stopami.
+    poślizgu i dynamiki). Podparciem mogą być też dolne narożniki korpusu, gdy
+    robot leży na brzuchu. Środek korpusu zostaje w miejscu, podłoga pod spodem.
     """
     gait = cfg.DEFAULT_GAIT if gait is None else gait
     gait_settings(gait)
@@ -219,21 +243,23 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         legs[name] = {"requested_angles": angles, "geometric_angles": angles,
                       "limited": limited}
     center = body_center()
-    pose = resting_pose({name: joint_points(name, angles)[3]
-                         for name, angles in geometry.items()}, center,
+    corners = body_bottom_corners()
+    pose = resting_pose({**{name: joint_points(name, angles)[3]
+                            for name, angles in geometry.items()}, **corners}, center,
                         previous=previous_contacts)
     rotation = (pose["roll"], pose["pitch"], 0.0)
     for name, leg in legs.items():
         leg["points"] = joint_points(name, geometry[name], (0, 0, 0), rotation)
         leg["target_world"] = leg["points"][3]
-    ground = min(legs[name]["points"][3][2] for name in pose["contacts"] or legs)
-    dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
-                       - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
+    supports = {**{name: leg["points"][3] for name, leg in legs.items()},
+                **{name: pose_point(p, (0, 0, 0), *rotation[:2]) for name, p in corners.items()}}
+    ground = min(supports[name][2] for name in pose["contacts"] or supports)
+    size = body_size()
     frame = {
         "mode": "servos", "legs": legs, "servos": servos,
         "body_rotation": rotation, "body_offset": (0.0, 0.0, 0.0),
-        "body": {"center": center, "size": (dimensions[0] + 30, dimensions[1], 30),
-                 "nose": pose_point((center[0] + dimensions[0] / 2 + 15, center[1], center[2]),
+        "body": {"center": pose_point(body_box_center(), (0, 0, 0), *rotation[:2]), "size": size,
+                 "nose": pose_point((center[0] + (size[0] - 30) / 2 + 15, center[1], center[2]),
                                     (0, 0, 0), *rotation[:2])},
         "origins": {name: world_point(name, (0, 0, 0), (0, 0, 0), rotation)
                     for name in cfg.LEGS},
@@ -243,13 +269,21 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         "gait": gait, "phase": 0.0, "ramp": 0.0, "sample_phase": 0.0,
         "servo_current": {str(s): a for s, a in current.items()},
         "servo_target": {str(s): a for s, a in target.items()},
+        # Stopy w osiach celu IK nogi (jak "feet" w poses.json): suwaki XYZ.
+        "feet_target": command_feet(target),
+        "feet_current": command_feet(current),
         "sending": snapshot["sending"],
         "playing": snapshot.get("playing", False),
+        "sequence": snapshot.get("sequence"),
         "moving": any(abs(current[s] - target[s]) > 1e-6 for s in current),
         "height_offset": snapshot.get("height_offset", 0.0),
+        "feet_offset": snapshot.get("feet_offset", [0.0, 0.0, 0.0]),
     }
-    frame["support"] = support_state(
-        {name: leg["points"][3] for name, leg in legs.items()}, ground, center)
+    support = support_state(supports, ground, center)
+    # "feet" zostaje listą nóg (UI liczy z niej nogi); narożniki korpusu osobno.
+    support["body"] = [name for name in support["feet"] if name in corners]
+    support["feet"] = [name for name in support["feet"] if name in legs]
+    frame["support"] = support
     frame["support"]["metric"] = stability_metric(gait_settings(gait))
     return frame
 
@@ -281,12 +315,31 @@ def servo_request(path, data, driver=SERVO_DRIVER, poses_file=None):
                                            data.get("duration", 1.0))
         extra = {"notice": f"Moving to {name!r} in {duration:.1f} s"
                  + (f" · clamped to limits: {', '.join(clamped)}" if clamped else "")}
+    elif path == "/api/servos/save-sequence":
+        sequences = pose_library.save_sequence(data.get("name"), data.get("steps"), poses_file)
+        extra = {"sequences": sequences,
+                 "notice": f"Saved sequence {data['name'].strip()!r}"}
+    elif path == "/api/servos/delete-sequence":
+        sequences = pose_library.delete_sequence(data.get("name"), poses_file)
+        extra = {"sequences": sequences, "notice": f"Deleted sequence {data['name']!r}"}
+    elif path == "/api/servos/play-sequence":
+        # Kroki z edytora (także niezapisane); nazwa tylko do wyświetlenia.
+        name = data.get("name") or "(unsaved)"
+        count, clamped = driver.play_sequence(
+            name, pose_library.resolve_steps(data.get("steps"), poses_file))
+        extra = {"notice": f"Playing {name!r}: {count} steps"
+                 + (f" · clamped to limits: {', '.join(clamped)}" if clamped else "")}
+    elif path == "/api/servos/stop":
+        driver.stop()
+        extra = {"notice": "Stopped"}
+    elif path == "/api/servos/offset":
+        driver.set_feet_offset(data.get("offset"))
     elif path == "/api/servos/height":
-        clamped = driver.set_height(data.get("offset"))
-        if clamped:
-            extra = {"notice": f"Body height: clamped to limits: {', '.join(clamped)}"}
+        driver.set_height(data.get("offset"))
     elif path == "/api/servos/targets":
         driver.set_targets(data.get("angles"))
+    elif path == "/api/servos/feet":
+        extra = {"feet_errors": driver.set_feet(data.get("feet"))}
     elif path == "/api/servos/start-pose":
         driver.load_start_pose()
     elif path == "/api/servos/load-pose":
@@ -299,7 +352,8 @@ def servo_request(path, data, driver=SERVO_DRIVER, poses_file=None):
         raise LookupError(path)
     frame = manual_frame(driver.snapshot(), data.get("odometry"), data.get("gait"),
                          getattr(driver, "contacts", None))
-    driver.contacts = frame["support"]["feet"]  # pamięć postawy (wspólna dla kart)
+    # pamięć postawy (wspólna dla kart)
+    driver.contacts = frame["support"]["feet"] + frame["support"]["body"]
     frame.update(extra)
     return frame
 
@@ -318,11 +372,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/poses":
             try:
-                names = sorted(pose_library.load_poses())
+                library = {"poses": sorted(pose_library.load_poses()),
+                           "sequences": pose_library.load_sequences()}
             except ValueError as error:
                 self.respond(400, json.dumps({"error": str(error)}).encode(), "application/json")
                 return
-            self.respond(200, json.dumps({"poses": names}).encode(), "application/json")
+            self.respond(200, json.dumps(library).encode(), "application/json")
             return
         files = {"/": ("index.html", "text/html"), "/sim.js": ("sim.js", "text/javascript"),
                  "/style.css": ("style.css", "text/css")}

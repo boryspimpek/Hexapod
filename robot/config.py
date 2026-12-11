@@ -143,6 +143,11 @@ LEG_ORIGINS = {
     "rr": (-89, -69, 0),
 }
 
+# Bryła korpusu względem płaszczyzny osi coxa (z = 0) [mm]: podgląd 3D i podparcie
+# korpusem, gdy robot leży na brzuchu (tryb Servos).
+BODY_BOTTOM_BELOW_COXA = 26.0  # zmierzone: od spodu korpusu do osi coxa
+BODY_TOP_ABOVE_COXA = 15.0  # niezmierzone (dawny model: korpus 30 mm wyśrodkowany)
+
 # Obrót mocowania coxa od lokalnej osi +Y (na zewnątrz) w stronę +X.
 # Przód: +45° do przodu; tył: -45° do tyłu, tak samo po obu stronach.
 COXA_MOUNT_ANGLES = {

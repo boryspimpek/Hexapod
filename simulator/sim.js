@@ -782,9 +782,47 @@ const servoOps = [];           // queued POSTs: [{path, body}]
 const servoSend = document.getElementById("servo-send");
 const servoStatus = document.getElementById("servo-status");
 const servoPose = document.getElementById("servo-pose");
-const heightRange = document.getElementById("body-height");
-const heightNumber = document.getElementById("body-height-number");
-let pendingHeight = null;      // body height change not yet sent [mm]
+// "All legs": one offset [dx, dy, dz] added to every foot (leg axes, like XYZ),
+// from the pose at the first move; the server resets it after any other change.
+const OFFSET_AXES = [
+  {label: "x", hint: "all feet forward + (body back) / back −", min: -100, max: 100},
+  {label: "y", hint: "wider + / narrower −", min: -100, max: 100},
+  {label: "z", hint: "feet up + (body down) / down −", min: -150, max: 150},
+];
+const offsetInputs = [];       // [{range, number}] per axis
+let pendingOffset = null;      // [dx, dy, dz] not yet sent [mm]
+let shownOffset = [0, 0, 0];
+// XYZ mode: foot position in the leg's IK axes (from the coxa joint, axes parallel
+// to the body, +y outward), as stored in poses.json "feet". The server solves IK.
+const FOOT_AXES = [
+  {label: "x", hint: "forward + / back −", min: -200, max: 200},
+  {label: "y", hint: "outward + / inward −", min: -60, max: 250},
+  {label: "z", hint: "up + / down −", min: -220, max: 150},
+];
+const footRows = {};           // leg -> {inputs: [{range, number}], angles, error}
+const pendingFeet = {};        // leg -> [x, y, z] not yet sent
+let feetErrors = {};           // leg -> message from the server (unreachable / limits)
+let feetTarget = null;         // last server foot targets, base for a new slider move
+const specsByLeg = {};         // leg -> servo specs (for the small angle readout)
+let sliderMode = "xyz";
+const LEGENDS = {
+  xyz: "x / y / z = foot position in mm from the coxa joint, in the leg's own axes: the same on every leg (y is always outward). Small print: logical angle and the command sent to ESP.",
+  angles: "Slider = logical angle (no trim, no inversion; same on every leg, as in the Walk table). Small print: command sent to ESP.",
+};
+function clearPendingSliders() {
+  for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
+  for (const leg of Object.keys(pendingFeet)) delete pendingFeet[leg];
+}
+function setSliderMode(next) {
+  sliderMode = next;
+  document.getElementById("feet-sliders").hidden = next !== "xyz";
+  document.getElementById("servo-sliders").hidden = next !== "angles";
+  document.getElementById("servo-legend").textContent = LEGENDS[next];
+  document.getElementById("servo-unit").textContent = next === "xyz" ? "foot position mm" : "logical angle °";
+}
+document.querySelectorAll('input[name="slider-mode"]').forEach(input =>
+  input.addEventListener("change", () => { setSliderMode(input.value); input.blur(); }));
+setSliderMode("xyz");
 // Sliders show logical angles (no trim, no inversion: same on every leg);
 // the server and the ESP still work in servo commands.
 const logicalAngle = (spec, command) =>
@@ -802,6 +840,7 @@ async function loadServos() {
   const config = await response.json();
   document.getElementById("servo-esp").textContent = `ESP ${config.esp}`;
   document.getElementById("servo-speed").textContent = config.max_speed;
+  buildFootSliders(config.servos);
   const container = document.getElementById("servo-sliders");
   for (const leg of Object.keys(LEGS)) {
     const group = document.createElement("div");
@@ -823,7 +862,8 @@ async function loadServos() {
       const apply = logical => {
         if (!Number.isFinite(logical)) return;
         const value = clamp(commandAngle(spec, clamp(logical, lo, hi)), spec.min, spec.max);
-        flushPendingHeight();
+        if (Object.keys(pendingFeet).length) flushPendingTargets();  // XYZ moves made before go first
+        flushPendingOffset();
         pendingTargets[spec.id] = value;
         showServoValue(entry, value);
       };
@@ -834,6 +874,84 @@ async function loadServos() {
     }
     container.appendChild(group);
   }
+}
+function buildFootSliders(servos) {
+  const container = document.getElementById("feet-sliders");
+  for (const leg of Object.keys(LEGS)) {
+    specsByLeg[leg] = servos.filter(s => s.leg === leg);
+    const group = document.createElement("div");
+    group.className = "servo-leg";
+    group.innerHTML = `<h3>${leg.toUpperCase()}</h3>`;
+    const inputs = FOOT_AXES.map((axis, index) => {
+      const row = document.createElement("div");
+      row.className = "servo-row";
+      const id = `foot-${leg}-${axis.label}`;
+      row.innerHTML = `<label for="${id}">${axis.label} <small>${axis.hint} · mm</small></label>
+        <input type="number" min="${axis.min}" max="${axis.max}" step="0.1" aria-label="${leg} foot ${axis.label} in mm">
+        <input type="range" id="${id}" min="${axis.min}" max="${axis.max}" step="0.5">`;
+      const [number, range] = [row.querySelector('input[type="number"]'), row.querySelector('input[type="range"]')];
+      const apply = value => {
+        const base = pendingFeet[leg] || feetTarget?.[leg];
+        if (!Number.isFinite(value) || !base) return;
+        flushPendingTargets();  // angle moves made before this one go first
+        flushPendingOffset();
+        const point = [...base];
+        point[index] = clamp(value, axis.min, axis.max);
+        pendingFeet[leg] = point;
+        showFoot(leg, point);
+        // Linked legs copy this axis, mirrored: left/right share x, y, z (y is
+        // outward on both sides); front/rear flip the sign of x.
+        for (const other of linkedLegs(leg)) {
+          const otherBase = pendingFeet[other] || feetTarget?.[other];
+          if (!otherBase) continue;
+          const mirrored = [...otherBase];
+          mirrored[index] = index === 0 && other[1] !== leg[1] ? -point[0] : point[index];
+          pendingFeet[other] = mirrored;
+          showFoot(other, mirrored);
+        }
+      };
+      range.addEventListener("input", () => apply(Number(range.value)));
+      number.addEventListener("change", () => apply(Number(number.value)));
+      group.appendChild(row);
+      return {range, number};
+    });
+    const angles = document.createElement("p");
+    angles.className = "foot-angles";
+    const error = document.createElement("p");
+    error.className = "foot-error"; error.setAttribute("role", "status"); error.hidden = true;
+    group.append(angles, error);
+    footRows[leg] = {inputs, angles, error};
+    container.appendChild(group);
+  }
+}
+let linkMode = "none";
+document.querySelectorAll('input[name="link-mode"]').forEach(input =>
+  input.addEventListener("change", () => { linkMode = input.value; input.blur(); }));
+function linkedLegs(leg) {
+  const [side, end] = leg;  // "lf" -> "l", "f"
+  if (linkMode === "lr") return [(side === "l" ? "r" : "l") + end];
+  if (linkMode === "fr") return [side + (end === "f" ? "r" : "f")];
+  if (linkMode === "all") return Object.keys(LEGS).filter(other => other !== leg);
+  return [];
+}
+function showFoot(leg, point) {
+  footRows[leg].inputs.forEach(({range, number}, i) => {
+    if (document.activeElement !== number) number.value = point[i].toFixed(1);
+    if (document.activeElement !== range || !(leg in pendingFeet)) range.value = point[i];
+  });
+}
+// Small print under XYZ sliders: logical angle and servo command per joint (debugging).
+function showFootAngles(leg, frame) {
+  footRows[leg].angles.innerHTML = specsByLeg[leg].map(spec => {
+    const command = frame.servo_target[spec.id], current = frame.servo_current[spec.id];
+    const limited = command <= spec.min + 1e-6 || command >= spec.max - 1e-6;
+    const moving = Math.abs(current - command) > 0.05 ? "…" : "";
+    const text = `${spec.joint} ${logicalAngle(spec, command).toFixed(1)}° (cmd ${command.toFixed(1)})${moving}`;
+    return limited ? `<span class="limit">${text}</span>` : text;
+  }).join(" · ");
+  const message = feetErrors[leg] || "";
+  footRows[leg].error.textContent = message;
+  footRows[leg].error.hidden = !message;
 }
 function showServoValue(entry, command, current = command) {
   const {spec} = entry;
@@ -850,12 +968,18 @@ function updateServoPanel(frame) {
     if (id in pendingTargets) continue;  // the user's newer value wins
     showServoValue(entry, frame.servo_target[id], frame.servo_current[id]);
   }
+  feetTarget = frame.feet_target;
+  for (const leg of Object.keys(footRows)) {
+    if (!(leg in pendingFeet)) showFoot(leg, frame.feet_target[leg]);  // the user's newer value wins
+    showFootAngles(leg, frame);
+  }
   if (!servoOps.some(op => op.path === "/api/servos/sending")) servoSend.checked = frame.sending;
-  if (pendingHeight === null && !servoOps.some(op => op.path === "/api/servos/height"))
-    showHeight(frame.height_offset ?? 0);
+  if (pendingOffset === null && !servoOps.some(op => op.path === "/api/servos/offset"))
+    showOffset(frame.feet_offset ?? [0, 0, 0]);
   // Body tilt from the feet: where a rigid robot would come to rest on flat ground.
   const [roll, pitch] = frame.body_rotation;
-  const feet = frame.support.feet.map(name => name.toUpperCase()).join(" ");
+  const feet = [...frame.support.feet.map(name => name.toUpperCase()),
+                ...(frame.support.body?.length ? ["body"] : [])].join(" ");
   servoPose.textContent = frame.tipping
     ? "Would tip over: CoM is outside every support triangle."
     : `Resting on ${feet} · roll ${roll.toFixed(1)}° · pitch ${pitch.toFixed(1)}°`;
@@ -875,7 +999,7 @@ function setMode(next) {
   showServoError("");
   if (mode === "servos") {
     servoOps.length = 0;
-    pendingHeight = null;
+    pendingOffset = null;
     // Sliders start from the pose the Walk mode is showing right now.
     if (lastWalkFrame) {
       const legs = Object.fromEntries(Object.entries(lastWalkFrame.legs)
@@ -895,28 +1019,43 @@ servoSend.addEventListener("change", () => {
   showServoError("");
   servoOps.push({path: "/api/servos/sending", body: {enabled: servoSend.checked}});
 });
-// Body height: one slider lifts/lowers the body over the feet (server-side FK -> IK).
-function showHeight(offset) {
-  if (document.activeElement !== heightRange) heightRange.value = offset;
-  if (document.activeElement !== heightNumber) heightNumber.value = Math.round(offset);
+// All legs: every foot moves by the same offset (server-side FK -> IK, all or nothing).
+function showOffset(offset) {
+  shownOffset = [...offset];
+  offsetInputs.forEach(({range, number}, i) => {
+    if (document.activeElement !== range) range.value = offset[i];
+    if (document.activeElement !== number) number.value = Math.round(offset[i]);
+  });
 }
-function setHeight(offset) {
-  if (!Number.isFinite(offset)) return;
-  offset = clamp(Math.round(offset), Number(heightRange.min), Number(heightRange.max));
-  flushPendingTargets();  // servo slider moves made before this one go first
-  pendingHeight = offset;
-  showHeight(offset);
+function flushPendingOffset() {
+  if (pendingOffset === null) return;
+  servoOps.push({path: "/api/servos/offset", body: {offset: pendingOffset}});
+  pendingOffset = null;
 }
-function flushPendingHeight() {
-  if (pendingHeight === null) return;
-  servoOps.push({path: "/api/servos/height", body: {offset: pendingHeight}});
-  pendingHeight = null;
-}
-heightRange.addEventListener("input", () => setHeight(Number(heightRange.value)));
-heightNumber.addEventListener("change", () => setHeight(Number(heightNumber.value)));
+OFFSET_AXES.forEach((axis, index) => {
+  const row = document.createElement("div");
+  row.className = "servo-row";
+  const id = `all-legs-${axis.label}`;
+  row.innerHTML = `<label for="${id}">${axis.label} <small>${axis.hint}</small></label>
+    <input type="number" min="${axis.min}" max="${axis.max}" step="1" value="0" aria-label="All legs ${axis.label} offset in mm">
+    <input type="range" id="${id}" min="${axis.min}" max="${axis.max}" step="1" value="0">`;
+  const [number, range] = [row.querySelector('input[type="number"]'), row.querySelector('input[type="range"]')];
+  const apply = value => {
+    if (!Number.isFinite(value)) return;
+    flushPendingTargets();  // single-leg moves made before this one go first
+    const offset = [...(pendingOffset || shownOffset)];
+    offset[index] = clamp(Math.round(value), axis.min, axis.max);
+    pendingOffset = offset;
+    showOffset(offset);
+  };
+  range.addEventListener("input", () => apply(Number(range.value)));
+  number.addEventListener("change", () => apply(Number(number.value)));
+  offsetInputs.push({range, number});
+  document.getElementById("all-legs").appendChild(row);
+});
 document.getElementById("servo-start-pose").addEventListener("click", () => {
-  for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
-  pendingHeight = null;
+  clearPendingSliders();
+  pendingOffset = null;
   servoOps.push({path: "/api/servos/start-pose", body: {}});
 });
 
@@ -934,26 +1073,34 @@ function showPoses(names) {
   names.forEach((name, i) => { poseSelect.options[i].value = name; poseSelect.options[i].textContent = name; });
   if (names.includes(selected)) poseSelect.value = selected;
   for (const id of ["pose-delete", "pose-play"]) document.getElementById(id).disabled = !names.length;
+  renderSteps();  // pose dropdowns in the sequence editor follow the library
 }
 async function loadPoses() {
   const response = await fetch("/api/poses", {signal: AbortSignal.timeout(3000)});
   const data = await response.json();
   if (!response.ok) { showServoError(data.error || `HTTP ${response.status}`); showPoses([]); return; }
   showPoses(data.poses);
+  showSequences(data.sequences || {});
 }
 // Slider moves not yet sent must reach the server before the pose is saved.
 function flushPendingTargets() {
-  if (!Object.keys(pendingTargets).length) return;
-  const angles = {...pendingTargets};
-  for (const id of Object.keys(angles)) delete pendingTargets[id];
-  servoOps.push({path: "/api/servos/targets", body: {angles}});
+  if (Object.keys(pendingTargets).length) {
+    const angles = {...pendingTargets};
+    for (const id of Object.keys(angles)) delete pendingTargets[id];
+    servoOps.push({path: "/api/servos/targets", body: {angles}});
+  }
+  if (Object.keys(pendingFeet).length) {
+    const feet = {...pendingFeet};
+    for (const leg of Object.keys(feet)) delete pendingFeet[leg];
+    servoOps.push({path: "/api/servos/feet", body: {feet}});
+  }
 }
 document.getElementById("pose-save").addEventListener("click", () => {
   const name = poseName.value.trim();
   if (!name) { poseName.focus(); return; }
   if (poseNames.includes(name) && !confirm(`Overwrite pose "${name}"?`)) return;
   flushPendingTargets();
-  flushPendingHeight();
+  flushPendingOffset();
   servoOps.push({path: "/api/servos/save-pose", body: {name}});
   poseSelect.value = name;
 });
@@ -964,23 +1111,139 @@ document.getElementById("pose-delete").addEventListener("click", () => {
 document.getElementById("pose-play").addEventListener("click", () => {
   const name = poseSelect.value;
   if (!name) return;
-  for (const id of Object.keys(pendingTargets)) delete pendingTargets[id];
-  pendingHeight = null;
+  clearPendingSliders();
+  pendingOffset = null;
   const duration = Number(document.getElementById("pose-duration").value);
   servoOps.push({path: "/api/servos/play-pose",
                  body: {name, duration: Number.isFinite(duration) ? Math.max(0, duration) : 1}});
 });
 
+// --- Sequence: saved poses by name, played once in order (server-side timing). ---
+const seqSelect = document.getElementById("seq-select");
+const seqName = document.getElementById("seq-name");
+const seqSteps = document.getElementById("seq-steps");
+const seqNotice = document.getElementById("seq-notice");
+let sequences = {};
+let steps = [];  // editor: [{pose, duration}]
+let activeStep = null;  // 1-based step being played, from the server frame
+let lastSequence = null;  // last progress seen, to tell "finished" from "interrupted"
+function showSequences(saved) {
+  const selected = seqSelect.value;
+  sequences = saved;
+  const names = Object.keys(saved).sort();
+  seqSelect.replaceChildren(new Option("(new sequence)", ""), ...names.map(name => new Option(name, name)));
+  seqSelect.value = names.includes(selected) ? selected : "";
+  document.getElementById("seq-delete").disabled = !seqSelect.value;
+}
+function stepButton(label, title, disabled, action) {
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "panel-button";
+  button.textContent = label; button.title = title; button.disabled = disabled;
+  button.addEventListener("click", action);
+  return button;
+}
+function renderSteps() {
+  if (!steps.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty"; empty.textContent = "No steps: pick a pose and press + Step.";
+    seqSteps.replaceChildren(empty);
+  } else {
+    seqSteps.replaceChildren(...steps.map((step, i) => {
+      const row = document.createElement("li");
+      const missing = !poseNames.includes(step.pose);
+      row.classList.toggle("missing", missing);
+      row.classList.toggle("active", activeStep === i + 1);
+      const index = document.createElement("span");
+      index.className = "seq-index"; index.textContent = i + 1;
+      const pose = document.createElement("select");
+      pose.setAttribute("aria-label", `Step ${i + 1} pose`);
+      pose.append(...(missing ? [new Option(`${step.pose} (missing)`, step.pose)] : []),
+                  ...poseNames.map(name => new Option(name, name)));
+      pose.value = step.pose;
+      pose.addEventListener("change", () => { step.pose = pose.value; renderSteps(); });
+      const duration = document.createElement("input");
+      Object.assign(duration, {type: "number", min: 0, max: 60, step: 0.1, value: step.duration});
+      duration.setAttribute("aria-label", `Step ${i + 1} transition in seconds`);
+      duration.addEventListener("change", () => {
+        const value = Number(duration.value);
+        step.duration = Number.isFinite(value) ? clamp(value, 0, 60) : 1;
+        duration.value = step.duration;
+      });
+      const unit = document.createElement("span");
+      unit.className = "unit"; unit.textContent = "s";
+      const move = (to) => { steps.splice(to, 0, ...steps.splice(i, 1)); renderSteps(); };
+      row.append(index, pose, duration, unit,
+        stepButton("↑", "Move up", i === 0, () => move(i - 1)),
+        stepButton("↓", "Move down", i === steps.length - 1, () => move(i + 1)),
+        stepButton("✕", "Remove step", false, () => { steps.splice(i, 1); renderSteps(); }));
+      return row;
+    }));
+  }
+  document.getElementById("seq-play").disabled = !steps.length;
+  document.getElementById("seq-save").disabled = !steps.length;
+}
+seqSelect.addEventListener("change", () => {
+  const saved = sequences[seqSelect.value];
+  steps = saved ? saved.steps.map(step => ({...step})) : [];
+  seqName.value = seqSelect.value;
+  seqNotice.textContent = "";
+  document.getElementById("seq-delete").disabled = !seqSelect.value;
+  renderSteps();
+});
+document.getElementById("seq-add").addEventListener("click", () => {
+  const pose = poseSelect.value || poseNames[0];
+  if (!pose) { seqNotice.textContent = "Save a pose first."; return; }
+  const duration = Number(document.getElementById("pose-duration").value);
+  steps.push({pose, duration: Number.isFinite(duration) ? clamp(duration, 0, 60) : 1});
+  renderSteps();
+});
+document.getElementById("seq-save").addEventListener("click", () => {
+  const name = seqName.value.trim();
+  if (!name) { seqName.focus(); return; }
+  if (name in sequences && name !== seqSelect.value && !confirm(`Overwrite sequence "${name}"?`)) return;
+  servoOps.push({path: "/api/servos/save-sequence", body: {name, steps}});
+});
+document.getElementById("seq-delete").addEventListener("click", () => {
+  const name = seqSelect.value;
+  if (name && confirm(`Delete sequence "${name}"?`))
+    servoOps.push({path: "/api/servos/delete-sequence", body: {name}});
+});
+document.getElementById("seq-play").addEventListener("click", () => {
+  clearPendingSliders();
+  pendingOffset = null;
+  servoOps.push({path: "/api/servos/play-sequence",
+                 body: {name: seqName.value.trim() || seqSelect.value, steps}});
+});
+document.getElementById("seq-stop").addEventListener("click", () => {
+  clearPendingSliders();
+  pendingOffset = null;
+  servoOps.push({path: "/api/servos/stop", body: {}});
+});
+function showSequenceProgress(sequence) {
+  const step = sequence ? sequence.step : null;
+  if (step !== activeStep) {
+    activeStep = step;
+    [...seqSteps.children].forEach((row, i) => row.classList.toggle("active", step === i + 1));
+  }
+  if (sequence) seqNotice.textContent =
+    `Playing ${JSON.stringify(sequence.name)}: step ${sequence.step}/${sequence.count} · ${sequence.pose}`;
+}
+
 async function servoTick() {
   let op = servoOps.shift();
-  if (!op && pendingHeight !== null) {
-    op = {path: "/api/servos/height", body: {offset: pendingHeight}};
-    pendingHeight = null;
+  if (!op && pendingOffset !== null) {
+    op = {path: "/api/servos/offset", body: {offset: pendingOffset}};
+    pendingOffset = null;
   }
   if (!op && Object.keys(pendingTargets).length) {
     const angles = {...pendingTargets};
     for (const id of Object.keys(angles)) delete pendingTargets[id];
     op = {path: "/api/servos/targets", body: {angles}};
+  }
+  if (!op && Object.keys(pendingFeet).length) {
+    const feet = {...pendingFeet};
+    for (const leg of Object.keys(feet)) delete pendingFeet[leg];
+    op = {path: "/api/servos/feet", body: {feet}};
   }
   op = op || {path: "/api/servos/frame", body: {}};
   const response = await fetch(op.path, {method: "POST",
@@ -994,11 +1257,36 @@ async function servoTick() {
     showServoError(frame.error || `HTTP ${response.status}`);
     return;
   }
+  if (op.path === "/api/servos/feet") {
+    for (const leg of Object.keys(op.body.feet)) feetErrors[leg] = frame.feet_errors?.[leg] || "";
+  } else if (op.path !== "/api/servos/frame") {
+    feetErrors = {};  // any other change of the targets starts from a valid pose
+  }
   if (frame.poses) {
     showPoses(frame.poses);
     if (op.path === "/api/servos/save-pose") poseSelect.value = op.body.name.trim();
   }
-  if (frame.notice) { showServoError(""); poseNotice.textContent = frame.notice; }
+  if (frame.sequences) {
+    showSequences(frame.sequences);
+    if (op.path === "/api/servos/save-sequence") {
+      seqSelect.value = op.body.name.trim();
+      document.getElementById("seq-delete").disabled = false;
+    }
+    if (op.path === "/api/servos/delete-sequence") { steps = []; seqName.value = ""; renderSteps(); }
+  }
+  if (frame.notice) {
+    showServoError("");
+    const sequenceOp = op.path.includes("sequence") || op.path === "/api/servos/stop";
+    (sequenceOp ? seqNotice : poseNotice).textContent = frame.notice;
+  }
+  if (lastSequence && !frame.sequence && !frame.notice) {
+    const {name, step, count} = lastSequence;
+    // The last step ends when its transition does; earlier ones end only if interrupted.
+    seqNotice.textContent = step === count && !frame.playing
+      ? `Finished ${JSON.stringify(name)}.` : `Interrupted ${JSON.stringify(name)} at step ${step}/${count}.`;
+  }
+  lastSequence = frame.sequence;
+  showSequenceProgress(frame.sequence);
   if (mode !== "servos") return;
   updateServoPanel(frame);
   drawFrame(frame);

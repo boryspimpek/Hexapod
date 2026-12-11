@@ -139,17 +139,25 @@ def resting_pose(feet, com, tolerance=None, previous=None):
                 normal = tuple(v / length for v in normal)
                 if _dot(normal, _sub(com, pa)) < 0:
                     normal = tuple(-v for v in normal)  # normalna w stronę korpusu
+                if normal[2] <= 0:
+                    # Podłoga nad korpusem: robot leżałby brzuchem do góry. Gdy stopa
+                    # wychodzi ponad CoM, taka płaszczyzna przechodzi pozostałe testy
+                    # i wygrywa marginesem, a podgląd przeskakuje o ~150° w roll.
+                    continue
                 heights = {n: _dot(normal, _sub(p, pa)) for n, p in feet.items()}
                 if min(heights.values()) < -1e-6:
                     continue  # inna stopa wystaje pod płaszczyznę
                 contacts = [n for n in names if heights[n] <= tolerance]
+                # Stabilność tylko z punktów faktycznie na płaszczyźnie: punkt "prawie"
+                # dotykający (w tolerancji) nie podpiera, więc nie może poszerzać wielokąta.
+                touching = [n for n in names if heights[n] <= 1e-3]
                 # Baza 2D w płaszczyźnie; CoM rzutowany wzdłuż normalnej (pionu).
                 u = _sub(pb, pa)
                 u_len = math.sqrt(_dot(u, u))
                 u = tuple(v / u_len for v in u)
                 v = _cross(normal, u)
                 flat = lambda p: (_dot(_sub(p, pa), u), _dot(_sub(p, pa), v))
-                margin = stability_margin(convex_hull([flat(feet[n]) for n in contacts]), flat(com))
+                margin = stability_margin(convex_hull([flat(feet[n]) for n in touching]), flat(com))
                 score = (margin > 0, len(previous & set(contacts)), margin)
                 if best is None or score > best["score"]:
                     best = {"normal": normal, "contacts": contacts, "margin": margin,
