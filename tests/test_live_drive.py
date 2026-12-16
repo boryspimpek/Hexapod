@@ -211,9 +211,10 @@ class LiveDriveTests(LiveDriveCase):
         self.assertFalse(self.run_for(.1)["live"]["error"])
 
     def test_step_out_of_reach_waits_for_released_sticks(self):
-        far = {"step_length": 150, "y_offset_front": 150, "x_offset_front": 120}
+        # The step gets shorter by itself where a leg cannot reach; turning on the spot does not.
+        far = {"y_offset_front": 150, "x_offset_front": 150, "z_height": -90}
         self.start(**far)
-        response = self.run_for(3, x=1, **far)
+        response = self.run_for(3, right_x=1, **far)
         self.assertIn("Puść drążki", response["live"]["error"])
         self.assertEqual(self.live.state["ramp"], 0)
         self.run_for(.1, **far)

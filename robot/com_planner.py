@@ -434,7 +434,7 @@ def plan_com_shift(phase, settings, foot_xy, center, *, margin=None, pull=None,
             curve = _smooth_layout(plans, legs, support, center, margin, pull, limit)
         layout = (plans, curve)
         if key is not None:
-            if len(_layout_cache) > 64:
+            if len(_layout_cache) > 1000:
                 _layout_cache.clear()
             _layout_cache[key] = layout
     plans, curve = layout

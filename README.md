@@ -41,7 +41,8 @@ browser only supplies the sticks and settings, so:
   once the label changes from **Starting…** to **LIVE**.
 - Gait sliders act on the robot live. Height, foot offsets and step height change at most
   `LiveDrive.RATE` mm/s. A stance that the legs cannot reach is refused with a message; if
-  a step is out of reach, the robot waits until the sticks are released.
+  a movement is still out of reach (e.g. turning on the spot with the feet far out), the
+  robot waits until the sticks are released.
 - When the pad disconnects or the tab is hidden or closed, the robot finishes its step and
   stands. After 2 seconds without any answer from the page LIVE turns itself off.
 - Turning the switch off (or Ctrl+C in the terminal) finishes the step first. During
@@ -154,7 +155,8 @@ gait switch.
 With `"max_servo_speed"` (crawl: 200 °/s), the cycle slows down for the moments in
 which a servo would have to turn faster, mostly just before a far-reaching foot lands.
 The cycle then takes a little longer than `crawl_gait_speed` says. Remove the entry to
-turn this off.
+turn this off. `"max_step_length"` (trot: 150 mm) is the longest step of that gait, also
+when `step_length` is set higher.
 Walking, turning, and simulator support detection all use the selected profile.
 
 Press **PS4 X (cross)** to cycle through `GAIT_CYCLE = ("trot", "crawl")`.
@@ -224,7 +226,9 @@ a different mapping, identify R1 using `python -m robot.joystick` and change
 this setting. The browser uses standard gamepad button 5 for R1.
 The "Gait parameters" panel lets you adjust `trot_gait_speed` and `crawl_gait_speed`,
 `step_length`, `step_height`, `turn_step_angle`, and `z_height` live.
-`z_height` sets a shared baseline.
+`z_height` sets a shared baseline. `step_length` is the longest step: where a leg cannot
+reach that far (mostly sideways and while turning), the robot shortens it by itself, and
+the panel shows the step in use: `190 (now 125) mm`.
 **Start pose** in the same panel moves `z_height` and the foot offsets back to the values
 from `robot/config.py` (the same stance as **Start pose** in Pose mode); the gait, speeds
 and step sizes stay as set. Moving one of these sliders meanwhile keeps the manual value.
@@ -392,7 +396,7 @@ The robot settings are in `robot/config.py`. The main groups are:
 - **Geometry and gait:** `l_coxa`, `l_femur`, and `l_tibia` define the segment
 lengths in millimeters. `trot_gait_speed` and `crawl_gait_speed` set gait cycle
 rates in Hz for their respective gaits. `step_length` sets the maximum stride;
-joystick deflection scales it down to `MIN_STEP_LENGTH` (40 mm by default).
+joystick deflection scales it down to `MIN_STEP_LENGTH` (20 mm by default).
 `step_height` and
   `ramp_time` control the step speed and shape. `LEG_PHASE_OFFSET` sets phase
   offsets between the legs, while `LEG_ORIGINS` defines their mounting positions

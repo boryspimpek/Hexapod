@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 from robot import config as cfg
 from robot.kinematics import forward_kinematics
-from robot.motion import smooth_toward, step_motion, JOINT_NAMES
+from robot.motion import smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES
 from robot.body import body_center, pose_point
 from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
@@ -39,7 +39,7 @@ ASSET_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css
 PARAMETER_SPECS = {
     "trot_gait_speed": {"min": 0, "max": 2, "step": 0.05, "unit": "Hz"},
     "crawl_gait_speed": {"min": 0, "max": 1, "step": 0.05, "unit": "Hz"},
-    "step_length": {"min": 0, "max": 150, "step": 1, "unit": "mm"},
+    "step_length": {"min": 0, "max": 190, "step": 1, "unit": "mm"},
     "step_height": {"min": 0, "max": 80, "step": 1, "unit": "mm"},
     # "turn_step_angle": {"min": 0, "max": 30, "step": 0.5, "unit": "deg"},
     "z_height": {"min": cfg.HEIGHT_LIMITS[0], "max": cfg.HEIGHT_LIMITS[1], "step": 1, "unit": "mm"},
@@ -583,6 +583,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def prepare_step_limits():
+    """Longest steps of the start stance, so the first move in a direction does not wait."""
+    for gait, settings in cfg.GAITS.items():
+        for reverse in (False, True) if settings.get("mirror_backward") else (False,):
+            for angle in range(0, 360, REACH_ANGLES):
+                direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                step_limit(direction, 0, gait, reverse, cfg.step_height, cfg.z_height,
+                           cfg.x_offset_front, cfg.y_offset_front,
+                           -cfg.x_offset_front, cfg.y_offset_front)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
@@ -594,6 +605,7 @@ if __name__ == "__main__":
              for driver in (SERVO_DRIVER, LIVE_DRIVE)]
     for loop in loops:
         loop.start()
+    threading.Thread(target=prepare_step_limits, daemon=True).start()
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()

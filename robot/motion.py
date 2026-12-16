@@ -1,9 +1,10 @@
 """Shared robot frame calculations; no controller or hardware side effects."""
 from . import config as cfg
+import functools
 import math
 from .gait import calculate_trajectory, calc_dir, gait_settings, stride_progress
 from .com_planner import plan_com_shift
-from .servos import correct_angle
+from .servos import apply_offsets, correct_angle
 from .kinematics import inverse_kinematics
 from .body import pose_point
 
@@ -135,6 +136,59 @@ def next_phase(phase, ramp, elapsed, *, gait, trot_gait_speed=None,
     return (phase + selected_speed * elapsed) % 1.0 if ramp > 0.0 else 0.0
 
 
+LONGEST_STEP = 200  # dalej nie szukamy [mm]
+REACH_SAMPLES = 60  # klatek cyklu do sprawdzenia, czy krok mieści się w zasięgu nóg
+REACH_ANGLES = 15  # co tyle stopni kierunku liczymy najdłuższy krok; pomiędzy interpolacja
+
+
+@functools.lru_cache(maxsize=4096)
+def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
+                 x_offset_front, y_offset_front, x_offset_rear, y_offset_rear):
+    """Najdłuższy krok (co 5 mm) w kierunku `angle` [°, 0 = przód, 90 = prawo].
+
+    W całym cyklu, razem z ruchem korpusu, nogi muszą sięgać, a serwa mieścić się
+    w limitach. Gdy limity obcina sama postawa (nawet przy kroku 20 mm), liczy się
+    tylko zasięg.
+    """
+    direction = (math.cos(math.radians(angle)), math.sin(math.radians(angle)))
+
+    def reaches(length, within_limits):
+        try:
+            frames = (calculate_frame(
+                i / REACH_SAMPLES, 1.0, direction, step_length=length, step_height=step_height,
+                z_height=z_height, x_offset_front=x_offset_front, y_offset_front=y_offset_front,
+                x_offset_rear=x_offset_rear, y_offset_rear=y_offset_rear,
+                turn=turn_angle, turn_step_angle=1.0, gait=gait, reverse=reverse)
+                for i in range(REACH_SAMPLES))
+            return all(not within_limits or
+                       abs(apply_offsets(cfg.LEGS[name][joint][cfg.SERVO_ID], raw)
+                           - leg["servo_angles"][joint]) < 1e-6
+                       for frame in frames for name, leg in frame["legs"].items()
+                       for joint, raw in zip(JOINT_NAMES, leg["raw_angles"]))
+        except ValueError:
+            return False
+
+    good, bad = 20, LONGEST_STEP + 5
+    within_limits = reaches(good, True)
+    while bad - good > 5:
+        middle = (good + bad) // 10 * 5
+        good, bad = (middle, bad) if reaches(middle, within_limits) else (good, middle)
+    return good
+
+
+def step_limit(direction, turn_angle, gait, reverse, *stance):
+    """longest_step() dla dowolnego kierunku; skręt i postawa zaokrąglone w trudniejszą stronę."""
+    def outward(value, grid):
+        return value and math.copysign(math.ceil(abs(value) / grid - 1e-9) * grid, value)
+
+    angle = round(math.degrees(math.atan2(direction[1], direction[0])), 3) / REACH_ANGLES
+    before, part = math.floor(angle), angle % 1
+    lengths = [longest_step(side * REACH_ANGLES % 360, outward(turn_angle, 10), gait, reverse,
+                            *(outward(value, 5) for value in stance))
+               for side in ((before, before + 1) if part else (before,))]
+    return lengths[0] + (lengths[-1] - lengths[0]) * part
+
+
 def servo_paced(elapsed, max_speed, servos, servos_after):
     """Skraca `elapsed`, aż żadne serwo nie obraca się szybciej niż `max_speed` [°/s].
 
@@ -188,6 +242,8 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
     Klatka używa bieżącej fazy i nowej rampy; zwrócony stan zawiera
     fazę następnego kroku. Przy hamowaniu zachowujemy ostatni kierunek,
     długość kroku ("stride") i kąt skrętu na cykl ("turn_stride").
+    step_length to górna granica: krok skraca się sam, gdy w tym kierunku
+    (i przy tym skręcie) noga nie sięga.
     Zmiana gaitu lub kolejności nóg (przód/tył, "mirror_backward") najpierw
     wygasza rampę do zera, a dopiero potem rusza z nowym ustawieniem.
     """
@@ -210,7 +266,8 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
         active_gait = requested_gait
         reverse = wanted_reverse(active_gait, x, y, reverse)
         phase = 0.0
-    max_step_length = cfg.step_length if step_length is None else step_length
+    max_step_length = min(cfg.step_length if step_length is None else step_length,
+                          gait_settings(active_gait).get("max_step_length", math.inf))
     if translating:
         stick_magnitude = min(1.0, math.hypot(x, y))
         intensity = (stick_magnitude - cfg.stick_deadzone) / (1.0 - cfg.stick_deadzone)
@@ -240,6 +297,14 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
                                      cfg.STRIDE_RATE)
         active_turn_step_angle = limited(active_turn_step_angle, state.get("turn_stride"),
                                          cfg.TURN_STRIDE_RATE)
+    if translating:
+        reach = step_limit(direction, active_turn * active_turn_step_angle, active_gait, reverse,
+                           cfg.step_height if step_height is None else step_height,
+                           cfg.z_height if z_height is None else z_height,
+                           x_offset_front, y_offset_front, x_offset_rear, y_offset_rear)
+        # Korpus wracający z przesunięcia lub pochylenia (R1) zabiera nogom zasięg.
+        reach -= 2 * math.hypot(body_x, body_y) + 4 * (abs(body_roll) + abs(body_pitch))
+        active_step_length = min(active_step_length, max(reach, cfg.MIN_STEP_LENGTH))
 
     def frame_at(sample_phase):
         return calculate_frame(sample_phase, ramp, direction,

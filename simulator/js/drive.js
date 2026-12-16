@@ -242,6 +242,9 @@ export async function walkTick() {
               body_pose: frame.body_pose, contacts: frame.contacts, pose: frame.pose,
               previous_dpad: frame.previous_dpad};
   showPose(frame.pose);
+  // The step in use: shorter than the slider with the stick part way or where a leg cannot reach.
+  const step = frame.ramp && frame.direction.some(Boolean) ? ` (now ${Math.round(frame.stride)})` : "";
+  parameterRows.step_length.output.textContent = `${parameters.step_length}${step} mm`;
   gaitSelect.value = app.walk.requested_gait;
   // Keep the slider and its label in sync with D-pad/keyboard height changes,
   // unless the slider itself has been moved since the request.

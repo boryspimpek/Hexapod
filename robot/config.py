@@ -176,10 +176,12 @@ LEG_PHASE_OFFSET = {
 # mirror_backward: przy chodzie do tyłu fazy przednich i tylnych nóg zamieniają
 # się miejscami, więc kolejność względem kierunku ruchu jest ta sama co do przodu
 # (crawl do przodu: LR->LF->RR->RF, do tyłu: LF->LR->RF->RR).
+# max_step_length: najdłuższy krok tego chodu [mm], także gdy step_length jest większe.
 # max_servo_speed: gdy serwo musiałoby obrócić się szybciej [°/s], cykl na chwilę
 # zwalnia. Tylko dla chodu, który w każdej chwili stoi stabilnie.
 GAITS = {
-    "trot": {"swing_ratio": 0.25, "com_shift": True, "phase_offsets": LEG_PHASE_OFFSET},
+    "trot": {"swing_ratio": 0.25, "com_shift": True, "max_step_length": 150.0,
+             "phase_offsets": LEG_PHASE_OFFSET},
     "crawl": {
         "swing_ratio": 0.15,
         "com_shift": True,

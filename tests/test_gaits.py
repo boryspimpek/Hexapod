@@ -8,8 +8,9 @@ from robot import config as cfg
 from robot.body import body_center
 from robot.gait import gait_settings, next_gait
 from robot.joystick import get_gait_button
-from robot.motion import calculate_frame, initial_state, step_motion
+from robot.motion import calculate_frame, initial_state, step_limit, step_motion
 from simulator import simulate, world_point
+from tools.max_step import max_step
 
 
 class GaitTests(unittest.TestCase):
@@ -244,6 +245,33 @@ class GaitTests(unittest.TestCase):
         self.assertLess(min(advances), .8 * full)
         self.assertAlmostEqual(max(advances), full)
         self.assertGreater(sum(advances) / len(advances), .9 * full)
+
+    def test_step_is_shortened_to_what_the_legs_reach_in_each_direction(self):
+        stance = (cfg.x_offset_front, cfg.y_offset_front, cfg.z_height, cfg.step_height)
+        x, y, z, height = stance
+        for gait, angle in (("crawl", 0), ("crawl", 90), ("crawl", 100), ("crawl", 160),
+                            ("trot", 45), ("trot", 70)):
+            direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+            longest, _ = max_step(direction, gait, *stance)
+            limit = step_limit(direction, 0, gait, angle > 108, height, z, x, y, -x, y)
+            with self.subTest(gait=gait, angle=angle):
+                self.assertLess(abs(min(longest, 200) - limit), 6)
+
+    def test_longest_step_never_goes_out_of_reach(self):
+        walk = {"gait": "crawl", "requested_gait": "crawl"}
+        strides = []
+        for x, y, turn in ((1, 0, 0), (0, 1, 0), (-.25, .95, 0), (1, 0, 1)):
+            for _ in range(220):  # over a cycle
+                frame = simulate({**walk, "x": x, "y": y, "right_x": turn, "step_length": 190})
+                self.assertFalse(any(any(leg["limited"]) for leg in frame["legs"].values()))
+                walk = {key: frame[key] for key in (
+                    "gait", "requested_gait", "phase", "ramp", "direction", "turn", "reverse",
+                    "stride", "turn_stride", "body_pose")}
+            strides.append(frame["stride"])
+        forward, sideways, _, turning = strides
+        self.assertEqual(forward, 190)
+        self.assertLess(sideways, 130)
+        self.assertLess(turning, forward)
 
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):
