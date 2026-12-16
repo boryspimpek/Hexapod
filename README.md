@@ -151,6 +151,10 @@ of travel matches forward walking: forward LR→LF→RR→RF, backward LF→LR�
 The order flips once the forward/backward part of the stick direction exceeds
 `BACKWARD_SWITCH`; while walking, the robot first ramps down to a stop, like a
 gait switch.
+With `"max_servo_speed"` (crawl: 200 °/s), the cycle slows down for the moments in
+which a servo would have to turn faster, mostly just before a far-reaching foot lands.
+The cycle then takes a little longer than `crawl_gait_speed` says. Remove the entry to
+turn this off.
 Walking, turning, and simulator support detection all use the selected profile.
 
 Press **PS4 X (cross)** to cycle through `GAIT_CYCLE = ("trot", "crawl")`.

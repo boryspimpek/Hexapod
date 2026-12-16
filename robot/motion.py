@@ -135,6 +135,25 @@ def next_phase(phase, ramp, elapsed, *, gait, trot_gait_speed=None,
     return (phase + selected_speed * elapsed) % 1.0 if ramp > 0.0 else 0.0
 
 
+def servo_paced(elapsed, max_speed, servos, servos_after):
+    """Skraca `elapsed`, aż żadne serwo nie obraca się szybciej niż `max_speed` [°/s].
+
+    servos_after(czas): kąty serw po przesunięciu cyklu o ten czas.
+    """
+    allowed = max_speed * elapsed
+    shortened = elapsed
+    for _ in range(4):  # blisko wyprostu nogi kąt nie rośnie proporcjonalnie do czasu
+        try:
+            after = servos_after(shortened)
+        except ValueError:
+            break  # poza zasięgiem nogi: zgłosi to następna klatka
+        change = max(abs(after[sid] - angle) for sid, angle in servos.items())
+        if change <= allowed * 1.02:
+            break
+        shortened *= allowed / change
+    return shortened
+
+
 def wanted_reverse(gait, x, y, current):
     """Czy gait ma iść w kolejności nóg "do tyłu" dla wychylenia (x przód, y prawo).
 
@@ -221,18 +240,28 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
                                      cfg.STRIDE_RATE)
         active_turn_step_angle = limited(active_turn_step_angle, state.get("turn_stride"),
                                          cfg.TURN_STRIDE_RATE)
-    frame = calculate_frame(phase, ramp, direction,
-                            step_length=active_step_length, step_height=step_height,
-                            z_height=z_height,
-                            x_offset_front=x_offset_front, y_offset_front=y_offset_front,
-                            x_offset_rear=x_offset_rear, y_offset_rear=y_offset_rear,
-                            body_x=body_x, body_y=body_y,
-                            body_roll=body_roll, body_pitch=body_pitch,
-                            turn=active_turn, turn_step_angle=active_turn_step_angle,
-                            gait=active_gait, reverse=reverse)
-    updated = {"phase": next_phase(phase, ramp, elapsed, gait=active_gait,
-                                   trot_gait_speed=trot_gait_speed,
-                                   crawl_gait_speed=crawl_gait_speed),
+
+    def frame_at(sample_phase):
+        return calculate_frame(sample_phase, ramp, direction,
+                               step_length=active_step_length, step_height=step_height,
+                               z_height=z_height,
+                               x_offset_front=x_offset_front, y_offset_front=y_offset_front,
+                               x_offset_rear=x_offset_rear, y_offset_rear=y_offset_rear,
+                               body_x=body_x, body_y=body_y,
+                               body_roll=body_roll, body_pitch=body_pitch,
+                               turn=active_turn, turn_step_angle=active_turn_step_angle,
+                               gait=active_gait, reverse=reverse)
+
+    def phase_after(seconds):
+        return next_phase(phase, ramp, seconds, gait=active_gait,
+                          trot_gait_speed=trot_gait_speed, crawl_gait_speed=crawl_gait_speed)
+
+    frame = frame_at(phase)
+    max_speed = gait_settings(active_gait).get("max_servo_speed")
+    if max_speed and ramp > 0 and elapsed > 0:
+        elapsed = servo_paced(elapsed, max_speed, frame["servos"],
+                              lambda seconds: frame_at(phase_after(seconds))["servos"])
+    updated = {"phase": phase_after(elapsed),
                "ramp": ramp, "direction": direction, "turn": active_turn,
                "gait": active_gait, "requested_gait": requested_gait,
                "reverse": reverse, "stride": active_step_length,

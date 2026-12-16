@@ -227,6 +227,24 @@ class GaitTests(unittest.TestCase):
             self.assertLessEqual(a - b, limit)
         self.assertEqual(effective[-1], 0)
 
+    def test_crawl_slows_down_only_where_servos_cannot_keep_up(self):
+        limit = cfg.GAITS["crawl"]["max_servo_speed"]
+        state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl"}
+        previous, speeds, advances = None, [], []
+        for tick in range(500):
+            phase = state["phase"]
+            state, frame = step_motion(state, 1, 0, .02, step_length=150)
+            if tick > 100:  # ramp and stride have settled
+                speeds.append(max(abs(angle - previous[sid]) / .02
+                                  for sid, angle in frame["servos"].items()))
+                advances.append((state["phase"] - phase) % 1)
+            previous = frame["servos"]
+        full = .02 * cfg.crawl_gait_speed
+        self.assertLess(max(speeds), limit * 1.05)
+        self.assertLess(min(advances), .8 * full)
+        self.assertAlmostEqual(max(advances), full)
+        self.assertGreater(sum(advances) / len(advances), .9 * full)
+
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):
             with self.subTest(value=value), self.assertRaises(ValueError):
