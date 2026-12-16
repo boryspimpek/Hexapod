@@ -113,6 +113,14 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
             "gait": gait, "reverse": reverse, "sample_phase": phase}
 
 
+def smooth_toward(current, target, elapsed, time_constant):
+    """Wygładź zmianę wartości z filtrem wykładniczym."""
+    if elapsed <= 0.0 or time_constant <= 0.0:
+        return target
+    blend = 1.0 - math.exp(-elapsed / time_constant)
+    return current + (target - current) * blend
+
+
 def advance_ramp(ramp, running, elapsed):
     ramp_step = elapsed / cfg.ramp_time
     ramp = min(1.0, ramp + ramp_step) if running else max(0.0, ramp - ramp_step)

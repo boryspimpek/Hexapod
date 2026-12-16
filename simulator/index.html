@@ -1,70 +1,224 @@
 <!doctype html>
 <html lang="pl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>S9-404 robot simulator</title><link rel="stylesheet" href="style.css"></head>
+<title>S9-404 robot simulator</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
 <body>
-<canvas id="c" aria-label="Trójwymiarowy podgląd robota"></canvas>
-<canvas id="topview" aria-label="Widok z góry: wielokąt podparcia i rzut środka ciężkości"></canvas>
-<aside id="panel">
-<header class="panel-header"><h1>S9-404</h1><p class="sub">Quadruped robot simulator</p></header>
-<p id="status" role="status">Connecting...</p>
-<div class="view-mode app-mode" role="radiogroup" aria-label="Mode"><label><input type="radio" name="app-mode" value="walk" checked> Walk</label><label><input type="radio" name="app-mode" value="servos"> Servos</label></div>
-<section class="panel-section servo-only" aria-labelledby="servo-heading" hidden>
-<h2 id="servo-heading">Servos <span class="unit" id="servo-unit">foot position mm</span></h2>
-<label class="gait-toggle send-toggle"><input id="servo-send" type="checkbox"> Send to robot <span class="unit" id="servo-esp"></span></label>
-<p class="servo-note">Off: preview only. On: the robot moves to this pose, then follows the sliders at <span id="servo-speed"></span>°/s. main.py and tools/ cannot run meanwhile.</p>
-<p id="servo-status" class="warning" hidden></p>
-<p id="servo-pose" class="servo-pose"></p>
-<button id="servo-start-pose" class="panel-button" type="button">Start pose</button>
-<div class="pose-library" aria-labelledby="pose-heading">
-<h3 id="pose-heading">Saved poses <span class="unit">poses.json · logical angles</span></h3>
-<div class="pose-row"><input id="pose-name" type="text" maxlength="40" placeholder="Pose name" aria-label="Pose name"><button id="pose-save" class="panel-button" type="button">Save</button></div>
-<div class="pose-row"><select id="pose-select" aria-label="Saved pose"></select><button id="pose-delete" class="panel-button" type="button">Delete</button></div>
-<div class="pose-row"><label for="pose-duration">Transition</label><input id="pose-duration" type="number" min="0" max="30" step="0.1" value="1.0"> <span class="unit">s</span><button id="pose-play" class="panel-button" type="button">Go to pose</button></div>
-<p id="pose-notice" class="servo-note" role="status"></p>
-</div>
-<div class="pose-library" aria-labelledby="seq-heading">
-<h3 id="seq-heading">Sequence <span class="unit">saved poses in order, played once</span></h3>
-<div class="pose-row"><select id="seq-select" aria-label="Saved sequence"></select><button id="seq-delete" class="panel-button" type="button">Delete</button></div>
-<ol id="seq-steps" class="seq-steps" aria-label="Sequence steps"></ol>
-<div class="pose-row"><button id="seq-add" class="panel-button" type="button">+ Step</button><button id="seq-play" class="panel-button" type="button">Play</button><button id="seq-stop" class="panel-button" type="button">Stop</button></div>
-<div class="pose-row"><input id="seq-name" type="text" maxlength="40" placeholder="Sequence name" aria-label="Sequence name"><button id="seq-save" class="panel-button" type="button">Save</button></div>
-<p id="seq-notice" class="servo-note" role="status"></p>
-</div>
-<div class="servo-leg all-legs" id="all-legs"><h3>All legs <small>every foot together · mm from the pose at the first move · back to 0 after any other change</small></h3></div>
-<div class="view-mode slider-mode" role="radiogroup" aria-label="Slider mode"><label><input type="radio" name="slider-mode" value="xyz" checked> XYZ</label><label><input type="radio" name="slider-mode" value="angles"> Angles</label></div>
-<p class="angle-legend servo-legend" id="servo-legend"></p>
-<div id="feet-sliders"><div class="view-mode link-mode" role="radiogroup" aria-label="Link legs"><label><input type="radio" name="link-mode" value="none" checked> Link: none</label><label><input type="radio" name="link-mode" value="lr"> L↔R</label><label><input type="radio" name="link-mode" value="fr"> F↔R</label><label><input type="radio" name="link-mode" value="all"> all 4</label></div></div>
-<div id="servo-sliders" hidden></div>
+
+<!-- Top bar: mode and the state of the server, the pad and the robot link. -->
+<header id="topbar">
+  <button id="toggle-left" class="icon-button" type="button" aria-pressed="true" aria-controls="library" title="Show / hide the library">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M7.5 3.5v13"/></svg>
+  </button>
+  <div class="brand"><h1>S9-404</h1><span class="sub">Quadruped robot simulator</span></div>
+  <div class="segmented app-mode" role="radiogroup" aria-label="Mode">
+    <label title="Walk with the pad or the keyboard"><input type="radio" name="app-mode" value="walk" checked> Drive</label>
+    <label title="Servo sliders, poses and sequences"><input type="radio" name="app-mode" value="servos"> Pose</label>
+  </div>
+  <div class="topbar-status">
+    <span class="chip" id="chip-server" title="Simulator server"><i class="dot"></i><span>Connecting…</span></span>
+    <button class="chip pad-toggle" id="chip-pad" type="button" aria-expanded="false" aria-controls="pad-panel">
+      <svg viewBox="0 0 24 18" aria-hidden="true"><path d="M7.5 2.5h9c3 0 4.600 4 5.300 8.5.5 3.300-2.5 5.5-4.600 2.600L15.700 11.5H8.300L6.800 13.600C4.700 16.5 1.700 14.300 2.200 11 2.900 6.5 4.5 2.5 7.5 2.5Z"/><path d="M7.800 5.300v3.400M6.100 7h3.400M15.700 5.900v.1M17.5 8v.1"/></svg>
+      <i class="dot"></i><span>No pad</span><i class="chevron"></i>
+    </button>
+    <label class="chip robot-switch disabled" id="chip-robot">
+      <input id="servo-send" type="checkbox" role="switch" disabled aria-label="Send to robot">
+      <i class="dot"></i><span class="robot-label">Robot</span><b id="robot-state">Preview</b><small id="servo-esp"></small>
+      <span class="switch" aria-hidden="true"></span>
+    </label>
+  </div>
+  <button id="toggle-right" class="icon-button" type="button" aria-pressed="true" aria-controls="settings" title="Show / hide the settings">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M12.5 3.5v13"/></svg>
+  </button>
+</header>
+
+<!-- Dropped from the pad chip: what every control does (js/pad-panel.js). -->
+<section id="pad-panel" aria-label="Controls">
+  <header>
+    <h2>Controls</h2><span id="pad-panel-name"></span>
+    <button id="pad-panel-close" class="icon-button" type="button" title="Close (Esc)" aria-label="Close">✕</button>
+  </header>
+  <div id="pad-stage">
+    <div class="callouts">
+      <div class="callout" data-callout="dpad" data-drive>
+        <span class="callout-name">D-pad up / down</span><span class="callout-keys"><kbd>↑</kbd><kbd>↓</kbd></span>
+        <p><b>Body height</b> <small>one step per press</small></p>
+      </div>
+      <div class="callout" data-callout="left" data-drive>
+        <span class="callout-name">Left stick</span><span class="callout-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
+        <p><b>Walk</b> <small></small></p>
+      </div>
+    </div>
+    <div id="pad-drawing"></div>
+    <div class="callouts">
+      <div class="callout" data-callout="r1" data-drive>
+        <span class="callout-name">R1, hold</span><span class="callout-keys"><kbd>Shift</kbd></span>
+        <p><b>Move the body</b> <small>with both sticks</small></p>
+      </div>
+      <ul id="pad-buttons" class="slot-list" aria-label="Button actions"></ul>
+      <div class="callout" data-callout="right" data-drive>
+        <span class="callout-name">Right stick</span><span class="callout-keys"><kbd>←</kbd><kbd>→</kbd></span>
+        <p><b>Turn</b> <small></small></p>
+      </div>
+    </div>
+    <svg id="pad-lines" aria-hidden="true"></svg>
+  </div>
+  <footer>
+    <p id="pad-panel-status" role="status"></p>
+    <ul>
+      <li><b>Play</b> The robot stops walking, plays the pose or sequence and holds the last pose. Then a stick, the D-pad or a stance slider takes over. A pose takes the Transition time from Quick poses.</li>
+      <li><b>Stop</b> On the way all other controls are locked. Press the same button again to stop the robot.</li>
+      <li><b>After a stop</b> The next press only goes back to the start pose, the one after it works as usual.</li>
+    </ul>
+  </footer>
 </section>
-<section class="panel-section walk-only" aria-labelledby="stability-heading">
-<h2 id="stability-heading">Stability <span class="unit" id="chart-title">vs gait phase</span></h2>
-<canvas id="margin-chart" aria-label="Wykres stabilności w funkcji fazy chodu"></canvas>
-<table id="stability-stats"><caption id="stats-caption">Walk to collect data</caption><tbody>
-<tr><th scope="row" id="stat-a-label">—</th><td id="stat-a">—</td></tr>
-<tr><th scope="row" id="stat-c-label">—</th><td id="stat-c">—</td></tr></tbody></table>
-</section>
-<section class="panel-section" aria-labelledby="world-heading">
-<h2 id="world-heading">World movement</h2>
-<label class="gait-toggle"><input id="follow-camera" type="checkbox" checked> Follow robot</label>
-<label class="gait-toggle"><input id="show-support" type="checkbox" checked> Support polygon / CoM</label>
-<div class="view-mode" role="radiogroup" aria-label="View"><label><input type="radio" name="view-mode" value="3d"> 3D</label><label><input type="radio" name="view-mode" value="inset" checked> 3D + 2D</label><label><input type="radio" name="view-mode" value="2d"> 2D full</label></div>
-<p class="support-legend"><span class="ok">■</span> stable <span class="near">■</span> margin &lt; 10 mm or line <span class="out">■</span> CoM outside <span class="plan">┄●</span> CoM plan</p>
-<button id="reset-position" type="button">Reset position</button>
-</section>
-<section class="panel-section walk-only" aria-labelledby="gait-heading">
-<h2 id="gait-heading">Gait parameters</h2>
-<label for="gait-select">Gait</label>
-<select id="gait-select" aria-label="Gait"></select>
-<div id="gait-parameters"></div>
-</section>
-<section class="panel-section walk-only" aria-labelledby="angles-heading">
-<h2 id="angles-heading">Joint angles <span class="unit">°</span></h2>
-<p class="angle-legend">Requested → after limit; Δ = limit adjustment.</p>
-<table id="tbl"><thead><tr><th>Leg</th><th>coxa</th><th>femur</th><th>tibia</th></tr></thead><tbody></tbody></table>
-</section>
+
+<!-- Left: poses and sequences. -->
+<aside id="library" class="side-panel" aria-label="Library">
+  <div class="panel-scroll">
+    <details class="card" id="card-slots" open>
+      <summary>Quick poses <span class="unit">one pose per slot</span></summary>
+      <div class="card-body">
+        <div class="field-inline"><label for="pose-duration">Transition</label><input id="pose-duration" type="number" min="0" max="30" step="0.1" value="1.0"><span class="unit">s</span></div>
+        <ol id="slots" class="slot-list" aria-label="Pose slots"></ol>
+        <button id="slot-add" class="button ghost wide" type="button">+ Add slot</button>
+      </div>
+    </details>
+
+    <details class="card" id="card-sequences" open>
+      <summary>Sequences <span class="unit">played once, in order</span></summary>
+      <div class="card-body">
+        <ul id="seq-list" class="seq-list" aria-label="Saved sequences"></ul>
+        <button id="seq-new" class="button ghost wide" type="button">+ New sequence</button>
+      </div>
+    </details>
+
+    <details class="card" id="card-editor">
+      <summary>Sequence editor</summary>
+      <div class="card-body">
+        <div class="pose-row"><select id="seq-select" aria-label="Sequence to edit"></select><button id="seq-delete" class="button danger" type="button">Delete</button></div>
+        <ol id="seq-steps" class="seq-steps" aria-label="Sequence steps"></ol>
+        <div class="pose-row"><button id="seq-add" class="button" type="button">+ Step</button><button id="seq-play" class="button primary" type="button" data-moves-robot>▶ Play</button></div>
+        <div class="pose-row"><input id="seq-name" type="text" maxlength="40" placeholder="Sequence name" aria-label="Sequence name"><button id="seq-save" class="button" type="button">Save</button></div>
+      </div>
+    </details>
+
+    <details class="card" id="card-poses">
+      <summary>Pose library <span class="unit" id="pose-count"></span></summary>
+      <div class="card-body">
+        <p class="hint">poses.json · logical angles. Intermediate poses for sequences live here too.</p>
+        <div class="pose-row"><input id="pose-name" type="text" maxlength="40" placeholder="Pose name" aria-label="Pose name"><button id="pose-save" class="button" type="button">Save current</button></div>
+        <p class="hint" id="pose-save-hint">Saving takes the slider pose: switch to Pose mode.</p>
+        <div class="pose-row"><select id="pose-select" aria-label="Saved pose"></select><button id="pose-play" class="button" type="button" data-moves-robot>▶ Go</button><button id="pose-delete" class="button danger" type="button">Delete</button></div>
+      </div>
+    </details>
+  </div>
+  <footer class="panel-footer">
+    <div class="footer-text">
+      <p id="library-progress" hidden></p>
+      <p id="library-notice" role="status"></p>
+    </div>
+    <button id="motion-stop" class="button danger" type="button" title="Stop the pose transition or sequence">■ Stop</button>
+  </footer>
 </aside>
+
+<!-- Center: 3D view with overlays. -->
+<main id="viewport">
+  <canvas id="c" aria-label="Trójwymiarowy podgląd robota"></canvas>
+  <canvas id="topview" aria-label="Widok z góry: wielokąt podparcia i rzut środka ciężkości"></canvas>
+  <div class="toast-stack">
+    <p id="status" role="status">Connecting...</p>
+    <p id="alert" class="warning" role="alert" title="Click to dismiss" hidden></p>
+  </div>
+  <div class="view-toolbar">
+    <div class="toolbar-row" role="toolbar" aria-label="View">
+      <div class="segmented view-mode" role="radiogroup" aria-label="View">
+        <label><input type="radio" name="view-mode" value="3d"> 3D</label>
+        <label><input type="radio" name="view-mode" value="inset" checked> 3D + 2D</label>
+        <label><input type="radio" name="view-mode" value="2d"> 2D</label>
+      </div>
+      <label class="toggle"><input id="follow-camera" type="checkbox" checked> Follow robot</label>
+      <label class="toggle"><input id="show-support" type="checkbox" checked> Support / CoM</label>
+      <button id="reset-position" class="button" type="button">Reset position</button>
+    </div>
+    <p class="support-legend"><span class="ok">■</span> stable <span class="near">■</span> margin &lt; 10 mm or line <span class="out">■</span> CoM outside <span class="plan">┄●</span> CoM plan</p>
+  </div>
+  <div id="hud" aria-label="Controller input">
+    <div class="hud-stick" id="hud-left"><span class="hud-ring"><i></i></span><b>walk</b></div>
+    <div class="hud-stick" id="hud-right"><span class="hud-ring"><i></i></span><b>turn</b></div>
+    <ul class="hud-keys">
+      <li><kbd data-key="r1">R1</kbd> body</li>
+      <li><kbd data-key="square">□</kbd> <span data-action="square"></span></li>
+      <li><kbd data-key="up">↑</kbd><kbd data-key="down">↓</kbd> height</li>
+      <li><kbd data-key="cross">✕</kbd> <span data-action="cross"></span></li>
+      <li><kbd data-key="triangle">△</kbd> <span data-action="triangle"></span></li>
+      <li><kbd data-key="circle">○</kbd> <span data-action="circle"></span></li>
+    </ul>
+    <p class="hud-source" id="hud-source"></p>
+  </div>
+</main>
+
+<!-- Right: settings of the current mode. -->
+<aside id="settings" class="side-panel" aria-label="Settings">
+  <div class="panel-scroll">
+    <details class="card walk-only" id="card-gait" open>
+      <summary>Gait parameters</summary>
+      <div class="card-body" data-moves-robot>
+        <div class="pose-row">
+          <button id="walk-start-pose" class="button" type="button" title="Height and foot offsets back to robot/config.py; gait, speeds and step sizes stay">Start pose</button>
+          <button id="walk-reset-gait" class="button" type="button" title="Gait speeds, step length and step height back to robot/config.py; selected gait, height and foot offsets stay">Reset gait</button>
+        </div>
+        <div class="field"><label for="gait-select">Gait</label><select id="gait-select" aria-label="Gait"></select></div>
+        <div id="gait-parameters"></div>
+      </div>
+    </details>
+
+    <details class="card walk-only" id="card-stability" open>
+      <summary>Stability <span class="unit" id="chart-title">vs gait phase</span></summary>
+      <div class="card-body">
+        <canvas id="margin-chart" aria-label="Wykres stabilności w funkcji fazy chodu"></canvas>
+        <table id="stability-stats"><caption id="stats-caption">Walk to collect data</caption><tbody>
+          <tr><th scope="row" id="stat-a-label">—</th><td id="stat-a">—</td></tr>
+          <tr><th scope="row" id="stat-c-label">—</th><td id="stat-c">—</td></tr></tbody></table>
+      </div>
+    </details>
+
+    <details class="card walk-only" id="card-angles">
+      <summary>Joint angles <span class="unit">°</span></summary>
+      <div class="card-body">
+        <p class="hint">Requested → after limit; Δ = limit adjustment.</p>
+        <table id="tbl"><thead><tr><th>Leg</th><th>coxa</th><th>femur</th><th>tibia</th></tr></thead><tbody></tbody></table>
+      </div>
+    </details>
+
+    <details class="card servo-only" id="card-pose" open hidden>
+      <summary>Pose</summary>
+      <div class="card-body">
+        <p id="servo-pose" class="servo-pose"></p>
+        <button id="servo-start-pose" class="button" type="button" data-moves-robot>Start pose</button>
+        <p class="hint">Robot switch (top bar) off: preview only. On: the robot moves to this pose, then follows the sliders at <span id="servo-speed"></span>°/s. main.py and tools/ cannot run meanwhile.</p>
+      </div>
+    </details>
+
+    <details class="card servo-only" id="card-all-legs" open hidden>
+      <summary>All legs <span class="unit">mm</span></summary>
+      <div class="card-body" id="all-legs" data-moves-robot>
+        <p class="hint">Every foot together · mm from the pose at the first move · back to 0 after any other change.</p>
+      </div>
+    </details>
+
+    <details class="card servo-only" id="card-legs" open hidden>
+      <summary>Legs <span class="unit" id="servo-unit">foot position mm</span></summary>
+      <div class="card-body">
+        <div class="segmented slider-mode" role="radiogroup" aria-label="Slider mode"><label><input type="radio" name="slider-mode" value="xyz" checked> XYZ</label><label><input type="radio" name="slider-mode" value="angles"> Angles</label></div>
+        <p class="hint" id="servo-legend"></p>
+        <div id="feet-sliders" data-moves-robot><div class="segmented link-mode" role="radiogroup" aria-label="Link legs"><label><input type="radio" name="link-mode" value="none" checked> Link: none</label><label><input type="radio" name="link-mode" value="lr"> L↔R</label><label><input type="radio" name="link-mode" value="fr"> F↔R</label><label><input type="radio" name="link-mode" value="all"> all 4</label></div></div>
+        <div id="servo-sliders" data-moves-robot hidden></div>
+      </div>
+    </details>
+  </div>
+</aside>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>if (!window.THREE) document.getElementById('status').textContent = 'Nie udało się pobrać Three.js. Sprawdź połączenie z Internetem.';</script>
-<script src="sim.js"></script>
+<script type="module" src="js/main.js"></script>
 </body></html>

@@ -1,13 +1,13 @@
 """Uruchomienie sterowania robotem: python main.py."""
 from dataclasses import dataclass
-import math
 import time
 from robot import config as cfg
 from robot.joystick import (open_controller, get_left_stick, get_right_stick,
                             get_dpad_vertical, get_r1, get_gait_button,
                             get_rest_button, get_walk_button, close_controller)
 from robot.gait import next_gait
-from robot.motion import JOINT_NAMES, calculate_frame, initial_state, step_motion
+from robot.motion import (JOINT_NAMES, calculate_frame, initial_state, smooth_toward,
+                          step_motion)
 from robot.link_lock import RobotLinkBusy, acquire_robot_link
 from robot.servos import apply_offsets
 from robot.transport import open_socket, send_servos
@@ -37,14 +37,6 @@ class ControlState:
     body_tilt: tuple = (0.0, 0.0)
     previous_dpad: int = 0
     previous_rest_button: bool = False
-
-
-def smooth_toward(current, target, elapsed, time_constant):
-    """Wygładź zmianę wartości z filtrem wykładniczym."""
-    if elapsed <= 0.0 or time_constant <= 0.0:
-        return target
-    blend = 1.0 - math.exp(-elapsed / time_constant)
-    return current + (target - current) * blend
 
 
 def read_motion_command(controller, state, controls, elapsed=cfg.LOOP_INTERVAL):

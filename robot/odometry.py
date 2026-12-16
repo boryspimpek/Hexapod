@@ -10,6 +10,10 @@ from .body import body_center
 from .gait import gait_settings
 
 
+# Dolne narożniki korpusu: punkty podparcia robota leżącego na brzuchu.
+BODY_CORNERS = ("body_fl", "body_fr", "body_rl", "body_rr")
+
+
 def read_odometry(value):
     center = body_center()
     if value is None:
@@ -24,7 +28,7 @@ def read_odometry(value):
     if (not vector(position, 2) or type(yaw) not in (int, float)
             or not math.isfinite(yaw) or abs(yaw) > math.pi + 1e-9
             or not isinstance(contacts, dict)
-            or any(name not in cfg.LEGS or not vector(point, 2)
+            or any(not (name in cfg.LEGS or name in BODY_CORNERS) or not vector(point, 2)
                    for name, point in contacts.items())):
         raise ValueError("Nieprawidłowy stan odometrii")
     return {"position": list(position), "yaw": yaw,
@@ -32,7 +36,7 @@ def read_odometry(value):
 
 
 def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0,
-                     reverse=False):
+                     reverse=False, body=None):
     """Estimate pose change from shared stance targets.
 
     At support exchange there are no shared anchors: preserve the pose and
@@ -40,12 +44,18 @@ def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0,
     only, since changing stride length during ramp-up deforms the support
     geometry; rotation is fitted only while a turn is commanded. Servo
     clipping is deliberately excluded.
+    body: bottom corners of a body lying on the ground. They hold the robot in
+    place instead of the feet, which then move without pushing it.
     """
     center = body_center()
     settings = gait_settings(gait, reverse=reverse)
+    if body:
+        stance, moving, turn = body, True, 0.0
+    else:
+        stance = {name: point for name, point in feet.items()
+                  if (phase + settings["phase_offsets"][name]) % 1.0 >= settings["swing_ratio"]}
     contacts = {name: [point[0] - center[0], point[1] - center[1]]
-                for name, point in feet.items()
-                if (phase + settings["phase_offsets"][name]) % 1.0 >= settings["swing_ratio"]}
+                for name, point in stance.items()}
     shared = sorted(contacts.keys() & previous["contacts"].keys())
     position, yaw = list(previous["position"]), previous["yaw"]
     if shared and moving:

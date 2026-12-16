@@ -42,6 +42,14 @@ def start_pose():
     return dict(calculate_frame()["servos"])
 
 
+def start_legs():
+    """Pozycja startowa jako kąty logiczne {noga: {staw: kąt}}."""
+    commands = start_pose()
+    return {leg: {joint: command_to_geometric(joints[joint][cfg.SERVO_ID],
+                                              commands[joints[joint][cfg.SERVO_ID]])
+                  for joint in JOINT_NAMES} for leg, joints in cfg.LEGS.items()}
+
+
 def smoothstep(t):
     """0..1 -> 0..1 z zerową prędkością na początku i końcu."""
     t = min(1.0, max(0.0, t))
@@ -88,9 +96,11 @@ class ServoDriver:
         self.current = dict(self.target)
         self.transition = None  # {"start", "end", "elapsed", "duration"} z move_to
         self.sequence = None  # {"name", "steps": [(komendy, czas, pozycja)], "index"}
+        self.stopped = False  # odtwarzanie przerwane przez stop(), od tego czasu nic nie ruszyło
         # Grupa "All legs": stopy bazowe {noga: [x, y, z]} i ich wspólne przesunięcie [mm].
         self.offset_base, self.feet_offset = None, [0.0, 0.0, 0.0]
         self.link = self.sock = None
+        self.last_sent = {}  # ostatnie komendy wysłane do robota (wspólne z robot/live_drive.py)
         self.last_poll = clock()
         self.mutex = threading.Lock()
 
@@ -198,7 +208,9 @@ class ServoDriver:
     def stop(self):
         """Zatrzymaj odtwarzanie tam, gdzie serwa są teraz."""
         with self.mutex:
+            stopped = self.stopped or self.transition is not None
             self._stop_playback()
+            self.stopped = stopped
             self.target = dict(self.current)
 
     def _begin_move(self, commands, duration):
@@ -208,6 +220,7 @@ class ServoDriver:
         # smoothstep ma w połowie 1.5x średnią prędkość
         duration = max(duration, 1.5 * largest / self.max_speed)
         self._reset_offset()
+        self.stopped = False
         self.target.update(commands)
         self.transition = {"start": start, "end": dict(self.target),
                            "elapsed": 0.0, "duration": duration}
@@ -215,6 +228,7 @@ class ServoDriver:
 
     def _stop_playback(self):
         self.transition = self.sequence = None
+        self.stopped = False
 
     def _reset_offset(self):
         """Nowa pozycja z innego źródła: grupa "All legs" liczy od niej od zera."""
@@ -296,6 +310,9 @@ class ServoDriver:
                     raise
                 self.link = link
                 self.last_poll = self.clock()
+                if self.transition is None:
+                    # Robot rusza z miejsca, w którym go zostawiliśmy, a nie skokiem.
+                    self.current.update(self.last_sent)
                 print(f"Tryb Servos: wysyłanie do robota WŁ. ({cfg.ESP[0]}:{cfg.ESP[1]})",
                       flush=True)
             elif not enabled and self.link is not None:
@@ -339,6 +356,7 @@ class ServoDriver:
                           if sid in cfg.ACTIVE_SERVO_IDS}
                 try:
                     send_servos(self.sock, angles, precision=1)
+                    self.last_sent.update(angles)
                 except OSError as error:
                     print(f"Błąd wysyłania UDP: {error}", flush=True)
 
@@ -368,7 +386,7 @@ class ServoDriver:
                 self.last_poll = self.clock()
             return {"current": dict(self.current), "target": dict(self.target),
                     "sending": self.link is not None,
-                    "playing": self.transition is not None,
+                    "playing": self.transition is not None, "stopped": self.stopped,
                     "sequence": None if self.sequence is None else {
                         "name": self.sequence["name"], "step": self.sequence["index"] + 1,
                         "count": len(self.sequence["steps"]),

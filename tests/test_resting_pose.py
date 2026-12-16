@@ -99,5 +99,89 @@ class BodySupportTests(unittest.TestCase):
         self.assertEqual(sorted(frame["support"]["feet"]), ["lf", "lr", "rf", "rr"])
 
 
+class DriveBodySupportTests(unittest.TestCase):
+    """Drive mode: the robot sits down on the underside of the body, like in Pose mode."""
+    BOTTOM = -cfg.BODY_BOTTOM_BELOW_COXA
+
+    def walk(self, frames, **data):
+        state, history = {}, []
+        for _ in range(frames):
+            frame = simulator.simulate({**state, **data})
+            state = {key: frame[key] for key in
+                     ("phase", "ramp", "direction", "turn", "stride", "turn_stride", "reverse",
+                      "gait", "requested_gait", "odometry", "body_pose", "contacts")}
+            history.append(frame)
+        return history
+
+    def test_lowered_body_stops_at_its_underside(self):
+        for height in (-60, -30, -20, 0, 40):
+            with self.subTest(height=height):
+                frame = simulator.simulate({"z_height": height})
+                self.assertAlmostEqual(frame["ground"], min(height, self.BOTTOM))
+                self.assertEqual(frame["z_height"], height)
+                self.assertAlmostEqual(frame["body_rotation"][0], 0)
+                self.assertAlmostEqual(frame["body_rotation"][1], 0)
+                lying = height > self.BOTTOM
+                self.assertEqual(len(frame["support"]["body"]), 4 if lying else 0)
+                self.assertEqual(len(frame["support"]["feet"]), 0 if lying else 4)
+
+    def test_same_rest_as_pose_mode(self):
+        for data in ({"z_height": 0}, {"z_height": -20}, {"r1": True, "x": 1},
+                     {"r1": True, "x": -1, "y": .6, "z_height": -35}):
+            with self.subTest(data):
+                drive = simulator.simulate(data)
+                commands = {}
+                for leg, joints in cfg.LEGS.items():
+                    for joint, (sid, inverted, _, trim) in joints.items():
+                        angle = drive["legs"][leg]["geometric_angles"][joint]
+                        commands[sid] = (180 - angle if inverted else angle) + trim
+                pose = simulator.manual_frame({"current": commands, "target": commands,
+                                               "sending": False})
+                self.assertTrue(drive["support"]["body"])
+                for a, b in zip(drive["body_rotation"], pose["body_rotation"]):
+                    self.assertAlmostEqual(a, b)
+                self.assertAlmostEqual(drive["ground"], pose["ground"])
+                for key in ("feet", "body"):
+                    self.assertEqual(drive["support"][key], pose["support"][key])
+
+    def test_nothing_sinks_below_the_floor_and_motion_is_continuous(self):
+        for height in (-60, -50, -35, -20):
+            for roll in (0, .5, -1):
+                previous, contacts = None, None
+                for step in range(101):
+                    frame = simulator.simulate({"r1": True, "x": step / 100, "y": roll,
+                                                "z_height": height, "contacts": contacts})
+                    contacts = frame["contacts"]
+                    tilt = frame["body_rotation"][:2]
+                    corners = [pose_point(p, frame["body_offset"], *tilt)[2]
+                               for p in simulator.body_bottom_corners().values()]
+                    feet = [leg["points"][3][2] for leg in frame["legs"].values()]
+                    self.assertGreaterEqual(min(corners + feet), frame["ground"] - 1e-6)
+                    now = (*tilt, frame["ground"])
+                    if previous is not None:
+                        for a, b in zip(previous, now):
+                            self.assertLess(abs(a - b), 1.5, (height, roll, step))
+                    previous = now
+
+    def test_legs_do_not_push_a_lying_robot(self):
+        walking = self.walk(75, x=1)
+        self.assertGreater(walking[-1]["odometry"]["position"][0], 50)
+        for gait in ("trot", "crawl"):
+            # The body stays where it lies, also when the planner "shifts" it.
+            places = [[p + o for p, o in zip(frame["odometry"]["position"], frame["body_offset"])]
+                      for frame in self.walk(150, x=1, right_x=.5, z_height=0, gait=gait,
+                                             requested_gait=gait)]
+            for place in places:
+                self.assertAlmostEqual(place[0], places[0][0])
+                self.assertAlmostEqual(place[1], places[0][1])
+
+    def test_standing_up_again_walks_on(self):
+        state = self.walk(20, z_height=0)[-1]
+        frame = simulator.simulate({"z_height": -50, "odometry": state["odometry"],
+                                    "contacts": state["contacts"]})
+        self.assertEqual(frame["odometry"]["position"], [0, 0])
+        self.assertEqual(sorted(frame["contacts"]), ["lf", "lr", "rf", "rr"])
+
+
 if __name__ == "__main__":
     unittest.main()

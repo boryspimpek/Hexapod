@@ -12,6 +12,85 @@ http://127.0.0.1:8000. To use a different port: `python simulator.py --port 8080
 The server requires only the Python standard library; the browser loads
 Three.js from a CDN, so opening the simulator for the first time requires Internet access.
 
+Layout: the top bar holds the mode switch (**Drive**: walking with the pad or keyboard;
+**Pose**: servo sliders, poses and sequences) and the status of the server,
+the pad and the robot link. The **Robot** switch makes the real robot do what the screen
+shows (see [Driving the real robot](#driving-the-real-robot)). The left panel is the library: **Quick poses** are slots,
+each showing one pose picked from the whole library (the choice is stored in the
+browser), followed by saved **Sequences**, the **Sequence editor** and the **Pose library**.
+Clicking the pad in the top bar opens **Controls**: a drawing of the pad that shows what
+every control does and where the buttons get their actions (see [Pad buttons](#pad-buttons)).
+Playing a quick pose, a library pose or a sequence from its list in Drive switches to Pose;
+pad buttons do not. The right panel holds the settings of the current mode. Panels can be hidden with the buttons at both ends of the
+top bar, and cards can be collapsed; both are remembered. The 3D view shows view
+options in the top-right corner and the pad/keyboard input in the bottom-right corner.
+
+### Driving the real robot
+
+The simulator can fully replace `main.py`: run `python simulator.py`, open the page and
+turn on **Robot** in the top bar. Off (**Preview**) nothing is sent. On (**LIVE**) the
+robot follows the current mode: in Drive it walks with the pad or keyboard, in Pose it
+follows the sliders, poses and sequences. Changing the mode always turns the switch off.
+
+In Drive the server runs the same motion as in the preview in its own 50 Hz loop
+(`robot/live_drive.py`) and sends every frame both to the ESP and to the screen. The
+browser only supplies the sticks and settings, so:
+
+- On start the robot moves slowly from the last position sent by this server (or, if there
+  is none, from the configured start pose) to the stance on the screen; the sticks work
+  once the label changes from **Starting…** to **LIVE**.
+- Gait sliders act on the robot live. Height, foot offsets and step height change at most
+  `LiveDrive.RATE` mm/s. A stance that the legs cannot reach is refused with a message; if
+  a step is out of reach, the robot waits until the sticks are released.
+- When the pad disconnects or the tab is hidden or closed, the robot finishes its step and
+  stands. After 2 seconds without any answer from the page LIVE turns itself off.
+- Turning the switch off (or Ctrl+C in the terminal) finishes the step first. During
+  **Starting…** it stops the robot where it is.
+
+The screen shows commanded positions: the servos report nothing back, so slipping, a
+blocked leg or a robot that is switched off are not visible. Only one program or browser
+tab can drive the robot at a time; close `main.py` and the `tools/` first.
+
+### Pad buttons
+
+The **Controls** panel drops down from the pad in the top bar (click it again, ✕ or Esc to
+close); the robot can be driven while it is open. The drawing follows the pad or keyboard
+live: pressed controls light up together with their callouts, holding R1 changes what the
+sticks are described as doing, controls that do nothing at the moment are dimmed, and the
+button that would stop the robot glows amber. With a pad connected the light bar is lit.
+
+There □ ✕ ○ △ (keys **E**, **X**, **Q**, **T**) get their actions: any saved pose or
+sequence, a gait change, or nothing. By default □ is `home`, ○ is `zero`, ✕ changes the
+gait and △ is free. The ▶ button next to an action does the same as the pad button. The
+choice is stored in the browser; poses and sequences come from `poses.json`.
+
+- In Drive, both in the preview and LIVE, the robot finishes its step, goes to the pose or
+  through the steps of the sequence, and holds the last pose.
+- Until the last pose is reached, all other controls that move the robot are locked: the
+  sticks, the D-pad and the other buttons on the pad, and the sliders, **Start pose**, the
+  gait and every ▶ on the page (greyed out). This holds in Pose too, also for playback
+  started from the library.
+- **Pressing the same button again, or ■ Stop, freezes the robot where it is** and unlocks
+  the controls. Turning LIVE off does the same for the real robot, while the preview plays
+  on. Switching between Drive and Pose also ends the playback.
+- **After a stop, whatever is pressed next only moves the robot back to the start pose**
+  (`robot/config.py`) and does nothing else; the press after that works as usual. In Drive
+  this means any stick, button, the D-pad, R1 or a stance slider; the sliders keep their
+  values. In Pose it means the four buttons, while the sliders and the library still act at
+  once, so a stopped pose can be adjusted and saved. The controls are locked on the way
+  back too; any of the four buttons or ■ Stop stops it.
+- When a pose or sequence has ended by itself, a stick, the D-pad, a height or foot-offset
+  slider or **Start pose** takes over: all legs move smoothly back to the stance from the
+  sliders, and then the robot walks. A stick held since before the end must be released
+  first. The sliders themselves are not changed by a pose.
+- In Pose the button plays the pose or sequence like ▶ in the library; the sticks do nothing.
+- A single pose takes the **Transition** time from Quick poses, a sequence its own step
+  times; both take longer if a servo would otherwise exceed `SERVO_PANEL_MAX_SPEED`.
+- A single pose and the return to walking move all legs at once. After lying down, play
+  `get up` before using the sticks. Drive accepts sequences of up to 100 steps.
+
+### Controls and preview
+
 Controls: WASD or the left gamepad stick for movement, the mouse to rotate the view,
 and the scroll wheel to zoom.
 The right gamepad stick's horizontal axis turns the robot left/right by stepping
@@ -23,6 +102,8 @@ Hold **R1** while moving the right stick to shift the body forward/backward and
 left/right relative to the feet instead. Deflection sets the body position
 directly; releasing the stick or R1 returns the body to center.
 In the simulator, left/right arrows turn; **Shift + arrows** shifts the body.
+After moving a slider the arrows adjust that slider until you click the 3D view;
+WASD and the other letter keys keep working.
 Hold **R1 + left stick** to tilt the body: right lowers its right side (roll),
 forward lowers its front (pitch). Deflection sets the angle directly, up to
 `BODY_TILT_MAX` degrees per axis (default 8°). Releasing the stick or R1 levels
@@ -42,6 +123,9 @@ Each new support pair establishes fresh ground contacts. This is kinematic
 odometry based on commanded targets; it does not model friction, slipping,
 collisions, or balance, and servo clipping can make the displayed feet diverge
 from their targets. Body shifts and tilts under R1 retain the ground targets.
+When the body is lowered or tilted until its underside (`BODY_BOTTOM_BELOW_COXA` below
+the coxa axis) touches the ground, the robot rests on it in both modes, instead of the
+floor cutting through the body. Legs of a robot lying on its belly do not move it.
 **Follow robot** toggles camera tracking while preserving camera rotation,
 zoom, and pan. **Reset position** returns the robot's world position and heading
 to their starting values. Each browser tab has its own travel state; reloading
@@ -78,7 +162,8 @@ new gait up if the stick is still deflected. This uses the existing `ramp_time`.
 The selection lasts for the current session; it does not edit the config file.
 
 In the simulator use the **Gait** selector, keyboard **X**, or the pad's bottom
-face button (standard browser button 0: PS4 cross / Xbox A). The status shows
+face button (standard browser button 0: PS4 cross / Xbox A), unless **Controls**
+assigns another action to it. The status shows
 the active gait and, while switching, the requested gait. Browser gamepad indices
 use the standard mapping independently of the pygame configuration.
 Three feet on the ground do not guarantee balance; the simulator shows
@@ -113,16 +198,16 @@ stride in the config or simulator to test walking.
 D-pad up/down (or up/down arrows without Shift in the simulator) changes
 `z_height` by `HEIGHT_STEP` per press within `HEIGHT_LIMITS`, like on the robot.
 Holding a direction does not repeat the change; release and press again.
-On the robot, the circle button (`REST_BUTTON`) sets `z_height` to `REST_HEIGHT`
-on each new press; holding it does not repeat the action.
-The square button (`WALK_BUTTON`) returns the robot to its startup pose on each
-new press, including the configured `z_height` and default gait state.
-Both preset moves use a smooth transition lasting `POSE_TRANSITION_SECONDS`
-(1 second by default); adjust that setting in `robot/config.py` to change the duration.
+In `main.py` the circle button (`REST_BUTTON`) sets `z_height` to `REST_HEIGHT` on each
+new press, and the square button (`WALK_BUTTON`) returns the robot to its startup pose and
+restores the default gait state; holding them does not repeat the action. Both moves use
+a smooth transition lasting `POSE_TRANSITION_SECONDS` (1 second by default, in
+`robot/config.py`). In the simulator these buttons play saved poses or sequences instead
+(see [Pad buttons](#pad-buttons)).
 `BODY_SHIFT_MAX` sets the maximum translation per axis in millimeters (20 mm
 by default). This translation is added independently of the baseline foot
 offsets and can also be used while walking.
-On the robot, with R1 held, `body_shift` and `body_tilt` follow the sticks
+With R1 held, `body_shift` and `body_tilt` follow the sticks
 through an exponential smoothing filter. `BODY_POSE_SMOOTHING_SECONDS` in
 `robot/config.py` sets its time constant; a larger value gives a smoother,
 slower response.
@@ -136,6 +221,11 @@ this setting. The browser uses standard gamepad button 5 for R1.
 The "Gait parameters" panel lets you adjust `trot_gait_speed` and `crawl_gait_speed`,
 `step_length`, `step_height`, `turn_step_angle`, and `z_height` live.
 `z_height` sets a shared baseline.
+**Start pose** in the same panel moves `z_height` and the foot offsets back to the values
+from `robot/config.py` (the same stance as **Start pose** in Pose mode); the gait, speeds
+and step sizes stay as set. Moving one of these sliders meanwhile keeps the manual value.
+**Reset gait** does the opposite: gait speeds, `step_length` and `step_height` go back to
+the config, while the selected gait, height and foot offsets stay.
 The simulator has two foot-offset sliders: `x_offset_front` mirrors its value
 to the rear pair with the opposite sign, and `y_offset_front` applies the same
 value to both pairs. The rear coordinates are derived automatically.
@@ -323,8 +413,8 @@ joystick deflection scales it down to `MIN_STEP_LENGTH` (40 mm by default).
 `main.py` sends commands to the ESP over UDP. `robot/transport.py` encodes them
 as JSON, for example `{"set_servo": {"1": 90.0}}`; the robot program rounds angles
 to 0.1 degrees. The ESP receiver must be configured to listen at the address
-specified in `ESP` and understand this format. The HTML simulator does not send
-commands to the robot. Configuration changes take effect after restarting the
+specified in `ESP` and understand this format. The HTML simulator sends the same
+commands when its **Robot** switch is on. Configuration changes take effect after restarting the
 robot program or the simulator server.
 When a servo angle is clipped by its configured limit, the hardware loop prints
 the requested angle, clipped angle, and limit in the terminal at most once per second.
@@ -339,8 +429,14 @@ the requested angle, clipped angle, and limit in the terminal at most once per s
 - `robot/motion.py`: frame calculation and the shared motion step for the robot and simulator.
 - `robot/joystick.py`: functions for opening, reading, and closing the gamepad.
 - `robot/transport.py`: UDP socket and the shared ESP command format.
+- `robot/live_drive.py`: walking the real robot from the simulator (Drive, LIVE).
+- `robot/servo_driver.py`: servo sliders, poses and sequences of the simulator (Pose).
 - `simulator.py`: API validation, preview preparation, and the HTTP server.
-- `simulator/`: HTML, CSS, and JavaScript for the preview.
+- `simulator/`: HTML and CSS for the preview; `simulator/js/` holds its JavaScript
+  modules (`main.js` entry point, `scene.js` 3D view, `topview.js` 2D view,
+  `stability.js`, `input.js` pad/keyboard, `hud.js`, `drive.js`, `servos.js`,
+  `servo-queue.js`, `library.js` poses and sequences, `robot-link.js` robot switch,
+  `ui.js` panels and cards).
 - `tools/`: helper tools.
 - `archive/`: older versions.
 

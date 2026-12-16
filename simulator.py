@@ -1,9 +1,11 @@
 """Local HTML simulator. Run: python simulator.py (no pygame required).
 Pomarańczowy: osiągnięty limit serwa. Turkusowy pierścień: zadana pozycja stopy. 
 Bryła korpusu jest przybliżona; mocowania pochodzą z LEG_ORIGINS.
-Podgląd wszystkich 12 serw. main.py wysyła. 
-Tryb Walk nie łączy się z robotem. Tryb Servos (suwaki serw) wysyła do ESP
-tylko po włączeniu "Send to robot" i zajmuje wtedy łącze (robot/link_lock.py).
+Podgląd wszystkich 12 serw.
+Oba tryby wysyłają do ESP tylko po włączeniu przełącznika Robot w górnym pasku i
+zajmują wtedy łącze (robot/link_lock.py): Walk (w interfejsie: Drive) chodzi robotem
+z pada lub klawiatury (robot/live_drive.py), Servos (w interfejsie: Pose) wysyła suwaki
+serw, pozy i sekwencje (robot/servo_driver.py).
 Parametry chodu można zmieniać na żywo w panelu symulatora.
 Model pokazuje kinematykę bez fizyki i kolizji."""
 
@@ -13,19 +15,27 @@ import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from robot import config as cfg
 from robot.kinematics import forward_kinematics
-from robot.motion import step_motion, JOINT_NAMES
+from robot.motion import smooth_toward, step_motion, JOINT_NAMES
 from robot.body import body_center, pose_point
 from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
-from robot.servo_driver import ServoDriver, command_feet, command_to_geometric, servo_specs
+from robot.live_drive import LiveDrive, keep_full_speed
+from robot.pose_hold import MAX_STEPS, advance_hold, is_busy, is_stopped, read_hold
+from robot.servo_driver import (ServoDriver, command_feet, command_to_geometric, servo_specs,
+                                start_legs)
+from robot.servos import correct_angle
 from robot import poses as pose_library
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
+# Pliki interfejsu serwowane z katalogu simulator/ (także podkatalogi, np. js/).
+ASSET_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+               ".svg": "image/svg+xml"}
 PARAMETER_SPECS = {
     "trot_gait_speed": {"min": 0, "max": 5, "step": 0.05, "unit": "Hz"},
     "crawl_gait_speed": {"min": 0, "max": 5, "step": 0.05, "unit": "Hz"},
@@ -69,6 +79,37 @@ def body_bottom_corners():
             for x_name, x in (("f", 1), ("r", -1)) for y_name, y in (("l", 1), ("r", -1))}
 
 
+def resting_on(geometry, previous=None):
+    """Na czym oprze się sztywny robot o tych kątach: stopy i spód korpusu (oba tryby)."""
+    return resting_pose({**{name: joint_points(name, angles)[3]
+                            for name, angles in geometry.items()}, **body_bottom_corners()},
+                        body_center(), previous=previous)
+
+
+def floor_support(legs, rest, com, body_offset=(0, 0, 0)):
+    """Podłoga pod robotem opartym jak w `rest` i jego podparcie: nogi ("feet") i korpus ("body")."""
+    corners = {name: pose_point(point, body_offset, rest["roll"], rest["pitch"])
+               for name, point in body_bottom_corners().items()}
+    points = {**{name: leg["points"][3] for name, leg in legs.items()}, **corners}
+    ground = min(points[name][2] for name in rest["contacts"] or points)
+    support = support_state(points, ground, com)
+    # "feet" zostaje listą nóg (UI liczy z niej nogi); narożniki korpusu osobno.
+    support["body"] = [name for name in support["feet"] if name in corners]
+    support["feet"] = [name for name in support["feet"] if name in legs]
+    return ground, support, corners
+
+
+def asset_file(url_path):
+    """(plik, typ MIME) dla ścieżki URL albo None, gdy pliku nie ma lub leży
+    poza katalogiem simulator/. Parametry zapytania (?v=...) są pomijane."""
+    relative = unquote(urlsplit(url_path).path).lstrip("/") or "index.html"
+    candidate = (ASSETS / relative).resolve()
+    mime = ASSET_TYPES.get(candidate.suffix)
+    if mime is None or ASSETS not in candidate.parents or not candidate.is_file():
+        return None
+    return candidate, mime
+
+
 def joint_points(name, angles, body_offset=(0, 0, 0), body_rotation=(0, 0, 0)):
     points = forward_kinematics(angles, cfg.l_coxa, cfg.l_femur, cfg.l_tibia,
                                 mount_angle=cfg.COXA_MOUNT_ANGLES[name])
@@ -86,6 +127,58 @@ def world_point(name, point, body_offset=(0, 0, 0), body_rotation=(0, 0, 0)):
             origin[2] + point[2] + body_offset[2]]
 
 
+def read_body_pose(value):
+    """Poprzednia poza korpusu [x, y, roll, pitch] (wygładzanie) albo None."""
+    if value is None:
+        return None
+    if (not isinstance(value, (list, tuple)) or len(value) != 4
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in value)):
+        raise ValueError("body_pose: oczekiwano [x, y, roll, pitch]")
+    return tuple(float(v) for v in value)
+
+
+def follow_body_pose(previous, requested, elapsed):
+    """Korpus podąża za drążkami jak na robocie: BODY_POSE_SMOOTHING_SECONDS."""
+    if elapsed <= 0:
+        return previous
+    smoothed = (smooth_toward(current, target, elapsed, cfg.BODY_POSE_SMOOTHING_SECONDS)
+                for current, target in zip(previous, requested))
+    return tuple(target if abs(value - target) < 0.01 else value
+                 for value, target in zip(smoothed, requested))
+
+
+def resolve_pose_request(data, poses_file=None):
+    """Przycisk pada -> kroki z kątami z biblioteki.
+
+    {"name", "duration"}: jedna pozycja; {"sequence"}: zapisana sekwencja z jej czasami.
+    """
+    request = data.get("pose_request")
+    if request is None:
+        return data
+    if not isinstance(request, dict):
+        raise ValueError("pose_request: oczekiwano obiektu {name, duration} albo {sequence}")
+    if "sequence" in request:
+        kind, name = "sequence", request["sequence"]
+        sequences = pose_library.load_sequences(poses_file)
+        if not isinstance(name, str) or name not in sequences:
+            raise ValueError(f"Brak sekwencji {name!r}")
+        steps = pose_library.resolve_steps(sequences[name].get("steps"), poses_file)
+        if len(steps) > MAX_STEPS:
+            raise ValueError(f"Sekwencja {name!r} ma {len(steps)} kroków; "
+                             f"w trybie Drive najwyżej {MAX_STEPS}")
+    else:
+        kind, name = "pose", request.get("name")
+        duration = request.get("duration", cfg.POSE_TRANSITION_SECONDS)
+        longest = pose_library.MAX_STEP_DURATION
+        if type(duration) not in (int, float) or not 0 <= duration <= longest:
+            raise ValueError(f"duration: wymagany zakres 0–{longest:.0f} s")
+        steps = [(pose_library.get_pose(name, poses_file), float(duration), name)]
+    return {**data, "pose_request": {"kind": kind, "name": name, "steps": [
+        {"pose": pose, "duration": duration,
+         "legs": {leg: {joint: round(angle, 4) for joint, angle in angles.items()}
+                  for leg, angles in legs.items()}} for legs, duration, pose in steps]}}
+
+
 def simulate(data):
     active_gait = data.get("gait", cfg.DEFAULT_GAIT)
     requested_gait = data.get("requested_gait", active_gait)
@@ -95,7 +188,12 @@ def simulate(data):
     previous_gait_button = data.get("previous_gait_button", False)
     if type(gait_button) is not bool or type(previous_gait_button) is not bool:
         raise ValueError("gait_button: oczekiwano true/false")
-    if gait_button and not previous_gait_button:
+    # A saved pose or sequence in Drive (pad buttons): locks the controls until it gets there.
+    # When it was stopped on the way, anything pressed next only brings back the start pose.
+    hold, pose_request = read_hold(data.get("pose")), data.get("pose_request")
+    locked = is_busy(hold) or is_stopped(hold)
+    pressed = gait_button and not previous_gait_button
+    if pressed and not locked:
         requested_gait = next_gait(requested_gait)
     odometry = read_odometry(data.get("odometry"))
     parameters = {name: float(data.get(name, getattr(cfg, name)))
@@ -135,8 +233,15 @@ def simulate(data):
     if any(type(value) not in (int, float) or value not in (-1, 0, 1)
            for value in (dpad, previous_dpad)):
         raise ValueError("D-pad: wymagane -1, 0 lub 1")
+    # The sticks do not walk while a pose is held; advance_hold() decides when they take over.
+    deflected = any(values[key] for key in ("x", "y", "right_x")) or (
+        shifting and (values["right_y"] != 0 or locked))
+    if hold is not None or pose_request is not None:
+        values.update(x=0.0, y=0.0, right_x=0.0, right_y=0.0)
     original_height = parameters["z_height"]
-    if dpad and dpad != previous_dpad:
+    if dpad and dpad != previous_dpad and locked:
+        pressed = True
+    elif dpad and dpad != previous_dpad:
         lo, hi = cfg.HEIGHT_LIMITS
         parameters["z_height"] = max(lo, min(hi, original_height - dpad * cfg.HEIGHT_STEP))
     state = {"phase": values["phase"], "ramp": values["ramp"], "direction": direction,
@@ -153,23 +258,46 @@ def simulate(data):
     motion_parameters = {name: value for name, value in parameters.items()
                          if "_offset_" not in name or name in data}
     motion_parameters.update(derived_rear_offsets)
-    controls = dict(body_x=values["right_y"] * cfg.BODY_SHIFT_MAX if shifting else 0.0,
-                    body_y=values["right_x"] * cfg.BODY_SHIFT_MAX if shifting else 0.0,
-                    body_roll=values["y"] * cfg.BODY_TILT_MAX if shifting else 0.0,
-                    body_pitch=values["x"] * cfg.BODY_TILT_MAX if shifting else 0.0,
-                    turn=0.0 if shifting else values["right_x"])
+    body_pose = ((values["right_y"] * cfg.BODY_SHIFT_MAX, values["right_x"] * cfg.BODY_SHIFT_MAX,
+                  values["y"] * cfg.BODY_TILT_MAX, values["x"] * cfg.BODY_TILT_MAX)
+                 if shifting else (0.0, 0.0, 0.0, 0.0))
+    # Without the previous pose (first frame, plain API call) the body follows at once.
+    previous_pose = read_body_pose(data.get("body_pose"))
+    if previous_pose is not None:
+        body_pose = follow_body_pose(previous_pose, body_pose, values["elapsed"])
+    turn = 0.0 if shifting else values["right_x"]
     walk_x, walk_y = (0.0, 0.0) if shifting else (values["x"], values["y"])
+
+    def moved(pose):
+        return step_motion(state, walk_x, walk_y, values["elapsed"], turn=turn,
+                           **dict(zip(("body_x", "body_y", "body_roll", "body_pitch"), pose)),
+                           **motion_parameters)
     try:
-        state, frame = step_motion(state, walk_x, walk_y, values["elapsed"],
-                                   **controls, **motion_parameters)
+        state, frame = moved(body_pose)
     except ValueError:
-        if parameters["z_height"] == original_height:
+        # Like main.py: an unreachable height or body pose keeps the previous one.
+        if parameters["z_height"] == original_height and previous_pose in (None, body_pose):
             raise
         parameters["z_height"] = motion_parameters["z_height"] = original_height
-        state, frame = step_motion(state, walk_x, walk_y, values["elapsed"],
-                                   **controls, **motion_parameters)
+        body_pose = body_pose if previous_pose is None else previous_pose
+        state, frame = moved(body_pose)
+    hold, held_angles = advance_hold(
+        hold, {name: dict(zip(JOINT_NAMES, leg["raw_angles"])) for name, leg in frame["legs"].items()},
+        values["elapsed"], request=pose_request, sticks=deflected,
+        leave=data.get("leave_pose") is True or (pressed and is_stopped(hold)), stop=data.get("stop_pose") is True,
+        standing=state["ramp"] == 0)
+    frame["pose"] = hold
+    for name, angles in (held_angles or {}).items():
+        frame["legs"][name]["raw_angles"] = tuple(angles[joint] for joint in JOINT_NAMES)
+        for joint in JOINT_NAMES:
+            sid = cfg.LEGS[name][joint][cfg.SERVO_ID]
+            frame["servos"][sid] = correct_angle(sid, angles[joint])
+    # Commands for the real robot (trims, LEGS limits); below the frame becomes the preview.
+    frame["robot_servos"] = dict(frame["servos"])
+    frame["body_pose"] = body_pose
     body_offset = frame["body_offset"]
-    body_rotation = frame["body_rotation"]
+    planned_rotation = body_rotation = frame["body_rotation"]
+    geometry = {}
     for name, leg in frame["legs"].items():
         geometric, limited = [], []
         for joint, raw in zip(JOINT_NAMES, leg["raw_angles"]):
@@ -184,11 +312,22 @@ def simulate(data):
             # Keep the simulator frame consistent with the no-trim preview.
             leg["servo_angles"][joint] = command
             frame["servos"][spec[cfg.SERVO_ID]] = command
-        leg["points"] = joint_points(name, geometric, body_offset, body_rotation)
+        geometry[name] = geometric
         leg["requested_angles"] = dict(zip(JOINT_NAMES, leg["raw_angles"]))
         leg["geometric_angles"] = dict(zip(JOINT_NAMES, geometric))
-        leg["target_world"] = world_point(name, leg["target"], body_offset, body_rotation)
         leg["limited"] = limited
+    # The floor is where the feet stand, unless the underside of the body gets there
+    # first (low z_height or a deep tilt): then the robot rests on it, as in Pose mode.
+    # A held pose can stand on anything, so it always rests.
+    ground, rest = parameters["z_height"], None
+    if held_angles or min(pose_point(corner, body_offset, *planned_rotation[:2])[2]
+           for corner in body_bottom_corners().values()) < ground - 1e-6:
+        rest = resting_on(geometry, data.get("contacts"))
+        body_rotation = frame["body_rotation"] = (rest["roll"], rest["pitch"], 0.0)
+    for name, leg in frame["legs"].items():
+        leg["points"] = joint_points(name, geometry[name], body_offset, body_rotation)
+        leg["target_world"] = (leg["points"][3] if held_angles else
+                               world_point(name, leg["target"], body_offset, body_rotation))
     frame.update(state)
     size = body_size()
     center = body_center()
@@ -200,19 +339,28 @@ def simulate(data):
     }
     frame.update(origins={name: world_point(name, (0, 0, 0), body_offset, body_rotation)
                          for name in cfg.LEGS},
-                 ground=parameters["z_height"], z_height=parameters["z_height"],
+                 z_height=parameters["z_height"],
                  previous_dpad=dpad, previous_gait_button=gait_button)
     frame["reference_center"] = center
     # CoM = geometric body center; contacts from the actual (limited) feet.
-    frame["support"] = support_state(
-        {name: leg["points"][3] for name, leg in frame["legs"].items()},
-        parameters["z_height"], pose_point(center, body_offset, *body_rotation[:2]))
-    frame["support"]["metric"] = stability_metric(gait_settings(frame["gait"]))
+    com = pose_point(center, body_offset, *body_rotation[:2])
+    belly = None  # corners of a body lying flat: the legs cannot push the robot then
+    if rest is None:
+        support = support_state({name: leg["points"][3] for name, leg in frame["legs"].items()},
+                                ground, com)
+        support["body"] = []
+    else:
+        ground, support, corners = floor_support(frame["legs"], rest, com, body_offset)
+        if len(support["body"]) >= 3:
+            belly = corners
+    support["metric"] = stability_metric(gait_settings(frame["gait"]))
+    frame.update(ground=ground, support=support, contacts=support["feet"] + support["body"])
     frame["odometry"] = advance_odometry(
-        odometry, {name: leg["target_world"] for name, leg in frame["legs"].items()},
+        odometry, {name: world_point(name, leg["target"], body_offset, planned_rotation)
+                   for name, leg in frame["legs"].items()},
         frame["sample_phase"], gait=frame["gait"], moving=(parameters[f"{frame['gait']}_gait_speed"] > 0
                                 and (values["ramp"] > 0 or frame["ramp"] > 0)),
-        turn=frame["turn"], reverse=frame["reverse"])
+        turn=frame["turn"], reverse=frame["reverse"], body=belly)
     return frame
 
 
@@ -243,17 +391,13 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         legs[name] = {"requested_angles": angles, "geometric_angles": angles,
                       "limited": limited}
     center = body_center()
-    corners = body_bottom_corners()
-    pose = resting_pose({**{name: joint_points(name, angles)[3]
-                            for name, angles in geometry.items()}, **corners}, center,
-                        previous=previous_contacts)
+    pose = resting_on(geometry, previous_contacts)
     rotation = (pose["roll"], pose["pitch"], 0.0)
     for name, leg in legs.items():
         leg["points"] = joint_points(name, geometry[name], (0, 0, 0), rotation)
         leg["target_world"] = leg["points"][3]
-    supports = {**{name: leg["points"][3] for name, leg in legs.items()},
-                **{name: pose_point(p, (0, 0, 0), *rotation[:2]) for name, p in corners.items()}}
-    ground = min(supports[name][2] for name in pose["contacts"] or supports)
+    ground, support, _ = floor_support(legs, pose, center)
+    support["metric"] = stability_metric(gait_settings(gait))
     size = body_size()
     frame = {
         "mode": "servos", "legs": legs, "servos": servos,
@@ -264,7 +408,7 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         "origins": {name: world_point(name, (0, 0, 0), (0, 0, 0), rotation)
                     for name in cfg.LEGS},
         "tipping": pose["tipping"],
-        "ground": ground, "reference_center": center,
+        "ground": ground, "support": support, "reference_center": center,
         "odometry": read_odometry(odometry),
         "gait": gait, "phase": 0.0, "ramp": 0.0, "sample_phase": 0.0,
         "servo_current": {str(s): a for s, a in current.items()},
@@ -273,22 +417,31 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
         "feet_target": command_feet(target),
         "feet_current": command_feet(current),
         "sending": snapshot["sending"],
-        "playing": snapshot.get("playing", False),
+        "playing": snapshot.get("playing", False), "stopped": snapshot.get("stopped", False),
         "sequence": snapshot.get("sequence"),
         "moving": any(abs(current[s] - target[s]) > 1e-6 for s in current),
         "height_offset": snapshot.get("height_offset", 0.0),
         "feet_offset": snapshot.get("feet_offset", [0.0, 0.0, 0.0]),
     }
-    support = support_state(supports, ground, center)
-    # "feet" zostaje listą nóg (UI liczy z niej nogi); narożniki korpusu osobno.
-    support["body"] = [name for name in support["feet"] if name in corners]
-    support["feet"] = [name for name in support["feet"] if name in legs]
-    frame["support"] = support
-    frame["support"]["metric"] = stability_metric(gait_settings(gait))
     return frame
 
 
 SERVO_DRIVER = ServoDriver()
+LIVE_DRIVE = LiveDrive(simulate, PARAMETER_SPECS, last_sent=SERVO_DRIVER.last_sent)
+
+
+def drive_request(path, data, live=LIVE_DRIVE):
+    """Obsługa POST /api/drive/*: tryb Drive z włączonym robotem (LIVE)."""
+    owner = data.get("owner")
+    if type(owner) is not str or not owner:
+        raise ValueError("owner: oczekiwano identyfikatora karty")
+    if path == "/api/drive/start":
+        return live.start(owner, data)
+    if path == "/api/drive/frame":
+        return live.update(owner, resolve_pose_request(data))
+    if path == "/api/drive/stop":
+        return live.stop(owner)
+    raise LookupError(path)
 
 
 def target_geometric(driver):
@@ -315,6 +468,10 @@ def servo_request(path, data, driver=SERVO_DRIVER, poses_file=None):
                                            data.get("duration", 1.0))
         extra = {"notice": f"Moving to {name!r} in {duration:.1f} s"
                  + (f" · clamped to limits: {', '.join(clamped)}" if clamped else "")}
+    elif path == "/api/servos/play-start":
+        # Jak "start-pose", ale płynnie i z blokadą: po zatrzymaniu ruchu przyciskiem.
+        driver.move_to(start_legs(), cfg.POSE_TRANSITION_SECONDS)
+        extra = {"notice": "Back to the start pose"}
     elif path == "/api/servos/save-sequence":
         sequences = pose_library.save_sequence(data.get("name"), data.get("steps"), poses_file)
         extra = {"sequences": sequences,
@@ -367,6 +524,10 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, json.dumps({"names": list(cfg.GAITS),
                                          "default": cfg.DEFAULT_GAIT}).encode(), "application/json")
             return
+        if self.path == "/api/drive":
+            self.respond(200, json.dumps({"transition": cfg.POSE_TRANSITION_SECONDS}).encode(),
+                         "application/json")
+            return
         if self.path == "/api/parameters":
             self.respond(200, json.dumps(parameter_specs()).encode(), "application/json")
             return
@@ -379,26 +540,25 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.respond(200, json.dumps(library).encode(), "application/json")
             return
-        files = {"/": ("index.html", "text/html"), "/sim.js": ("sim.js", "text/javascript"),
-                 "/style.css": ("style.css", "text/css")}
-        asset = files.get(self.path)
+        asset = asset_file(self.path)
         if not asset:
             self.send_error(404)
             return
-        self.respond(200, (ASSETS / asset[0]).read_bytes(), asset[1])
+        self.respond(200, asset[0].read_bytes(), asset[1])
 
     def do_POST(self):
-        if self.path != "/api/frame" and not self.path.startswith("/api/servos/"):
+        if self.path != "/api/frame" and not self.path.startswith(("/api/servos/", "/api/drive/")):
             self.send_error(404)
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 4096:
+            if not 0 < size <= 65536:  # a Drive state with MAX_STEPS sequence steps fits
                 raise ValueError("Nieprawidłowy rozmiar żądania")
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Oczekiwano obiektu JSON")
-            frame = (simulate(data) if self.path == "/api/frame"
+            frame = (simulate(resolve_pose_request(data)) if self.path == "/api/frame"
+                     else drive_request(self.path, data) if self.path.startswith("/api/drive/")
                      else servo_request(self.path, data))
             self.respond(200, json.dumps(frame).encode(), "application/json")
         except LookupError:
@@ -428,16 +588,21 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    keep_full_speed()
     stop = threading.Event()
-    servo_loop = threading.Thread(target=SERVO_DRIVER.run, args=(stop,), daemon=True)
-    servo_loop.start()
+    loops = [threading.Thread(target=driver.run, args=(stop,), daemon=True)
+             for driver in (SERVO_DRIVER, LIVE_DRIVE)]
+    for loop in loops:
+        loop.start()
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        LIVE_DRIVE.shutdown()  # the robot finishes its step before the loop ends
         stop.set()
-        servo_loop.join(1.0)
+        for loop in loops:
+            loop.join(1.0)
         SERVO_DRIVER.close()
         server.server_close()

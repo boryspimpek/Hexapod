@@ -34,6 +34,7 @@ class BodyTiltTests(unittest.TestCase):
                             self.assert_point_equal(world_point(name, foot, tilted["body_offset"],
                                                                 tilted["body_rotation"]), expected)
 
+    @patch.object(cfg, "BODY_TILT_MAX", 8)  # the body stays off the floor
     def test_simulator_tilt_signs_and_stationary_targets(self):
         baseline = simulate({})
         for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, -1)):
@@ -56,8 +57,10 @@ class BodyTiltTests(unittest.TestCase):
     def test_hardware_matches_simulator_and_returns_to_level(self):
         inputs = [(.7, -.5, True), (-.5, .7, True), (0, 0, True), (.4, .6, False)]
         frames = []
-        # Without pose smoothing main.py must command exactly what the simulator shows.
-        with patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", 0), \
+        # Without pose smoothing main.py must command exactly what the simulator shows
+        # (as long as the body stays off the floor: 8 degrees).
+        with patch.object(cfg, "BODY_TILT_MAX", 8), \
+                patch.object(cfg, "BODY_POSE_SMOOTHING_SECONDS", 0), \
                 patch.object(main, "get_left_stick", side_effect=[(y, x) for x, y, _ in inputs] + [KeyboardInterrupt]), \
                 patch.object(main, "get_right_stick", return_value=(.3, -.4)), \
                 patch.object(main, "get_r1", side_effect=[r1 for _, _, r1 in inputs]), \
@@ -70,7 +73,8 @@ class BodyTiltTests(unittest.TestCase):
                 main.main_loop(Mock(), Mock())
         state = {}
         for hardware, (x, y, r1) in zip(frames[1:], inputs):
-            preview = simulate({**state, "x": x, "y": y, "r1": r1, "right_x": .3, "right_y": -.4})
+            with patch.object(cfg, "BODY_TILT_MAX", 8):
+                preview = simulate({**state, "x": x, "y": y, "r1": r1, "right_x": .3, "right_y": -.4})
             state = {k: preview[k] for k in ("phase", "ramp", "direction", "turn")}
             self.assertEqual(hardware["body_rotation"], preview["body_rotation"])
             self.assert_point_equal(hardware["body_offset"], preview["body_offset"])
