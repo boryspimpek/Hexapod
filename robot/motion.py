@@ -285,26 +285,38 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
     else:
         active_turn_step_angle = min(state.get("turn_stride", max_turn_step_angle),
                                      max_turn_step_angle)
-    # While walking, the stride changes at a limited rate: any change of stride
-    # also moves the stance feet (trajectory = function of phase and stride).
-    if state["ramp"] > 0:
-        def limited(target, previous, rate):
-            if previous is None:
-                return target
-            step = rate * elapsed
-            return max(previous - step, min(previous + step, target))
-        active_step_length = limited(active_step_length, state.get("stride"),
-                                     cfg.STRIDE_RATE)
-        active_turn_step_angle = limited(active_turn_step_angle, state.get("turn_stride"),
-                                         cfg.TURN_STRIDE_RATE)
-    if translating:
+
+    def within_reach(length):
+        """Krok skrócony do zasięgu nóg w bieżącym kierunku i przy bieżącym skręcie."""
+        if not running or not any(direction):
+            return length
         reach = step_limit(direction, active_turn * active_turn_step_angle, active_gait, reverse,
                            cfg.step_height if step_height is None else step_height,
                            cfg.z_height if z_height is None else z_height,
                            x_offset_front, y_offset_front, x_offset_rear, y_offset_rear)
         # Korpus wracający z przesunięcia lub pochylenia (R1) zabiera nogom zasięg.
         reach -= 2 * math.hypot(body_x, body_y) + 4 * (abs(body_roll) + abs(body_pitch))
-        active_step_length = min(active_step_length, max(reach, cfg.MIN_STEP_LENGTH))
+        return min(length, max(reach, cfg.MIN_STEP_LENGTH))
+
+    active_step_length = within_reach(active_step_length)
+    # While walking, the stride (length and direction together, as a vector) and the turn
+    # change at a limited rate: any change also moves the stance feet (trajectory =
+    # function of phase, stride and turn).
+    if state["ramp"] > 0 and state.get("stride") is not None:
+        previous = [state["stride"] * part for part in state["direction"]]
+        wanted = [active_step_length * part for part in direction]
+        gap, step = math.dist(previous, wanted), cfg.STRIDE_RATE * elapsed
+        if gap > step:
+            stride = [a + (b - a) * step / gap for a, b in zip(previous, wanted)]
+            direction, active_step_length = calc_dir(*stride), math.hypot(*stride)
+    if state["ramp"] > 0 and state.get("turn_stride") is not None:
+        previous = state.get("turn", 0.0) * state["turn_stride"]
+        gap = active_turn * active_turn_step_angle - previous
+        step = cfg.TURN_STRIDE_RATE * elapsed
+        if abs(gap) > step:
+            angle = previous + math.copysign(step, gap)
+            active_turn, active_turn_step_angle = math.copysign(1.0, angle), abs(angle)
+    active_step_length = within_reach(active_step_length)
 
     def frame_at(sample_phase):
         return calculate_frame(sample_phase, ramp, direction,

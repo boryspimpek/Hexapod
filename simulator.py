@@ -12,6 +12,7 @@ Model pokazuje kinematykę bez fizyki i kolizji."""
 import argparse
 import json
 import math
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -583,6 +584,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64  # the page asks for all its files at once; with 5 some were refused
+
+
 def prepare_step_limits():
     """Longest steps of the start stance, so the first move in a direction does not wait."""
     for gait, settings in cfg.GAITS.items():
@@ -598,13 +603,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server = Server(("127.0.0.1", args.port), Handler)
     keep_full_speed()
     stop = threading.Event()
     loops = [threading.Thread(target=driver.run, args=(stop,), daemon=True)
              for driver in (SERVO_DRIVER, LIVE_DRIVE)]
     for loop in loops:
         loop.start()
+    sys.setswitchinterval(0.0005)  # the calculation below must not hold up the page and the robot
     threading.Thread(target=prepare_step_limits, daemon=True).start()
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:

@@ -42,8 +42,8 @@ HEIGHT_STEP = 5.0  # zmiana wysokości na naciśnięcie D-pada [mm]
 HEIGHT_LIMITS = (-110.0, 40.0)  # zakres z_height podczas sterowania [mm]
 
 ramp_time = 0.25  # czas narastania/zanikania prędkości chodu [s]
-# Maks. szybkość zmiany długości kroku / kąta skrętu podczas chodu. Każda zmiana
-# długości kroku przesuwa też stopy stojące na ziemi, więc szybka zmiana = poślizg.
+# Maks. szybkość zmiany kroku (długości i kierunku) / kąta skrętu podczas chodu. Każda
+# taka zmiana przesuwa też stopy stojące na ziemi, więc szybka zmiana = poślizg.
 STRIDE_RATE = 200.0  # [mm/s]
 TURN_STRIDE_RATE = 60.0  # [°/s]
 

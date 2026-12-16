@@ -273,6 +273,22 @@ class GaitTests(unittest.TestCase):
         self.assertLess(sideways, 130)
         self.assertLess(turning, forward)
 
+    def test_sudden_stick_changes_do_not_jump_the_servos(self):
+        for before, after in (((1, 0, 0), (0, 1, 0)), ((0, 1, 0), (0, -1, 0)),
+                              ((1, 0, 0), (1, 0, 1)), ((0, 0, -1), (0, 0, 1))):
+            state = {**initial_state(), "gait": "crawl", "requested_gait": "crawl"}
+            previous = None
+            for tick in range(200):
+                x, y, turn = before if tick < 100 else after
+                state, frame = step_motion(state, x, y, .02, turn=turn)
+                if tick >= 100:  # 10 degrees in one frame: 500 degrees/s
+                    with self.subTest(before=before, after=after, tick=tick):
+                        self.assertLess(max(abs(angle - previous[sid])
+                                            for sid, angle in frame["servos"].items()), 10)
+                previous = frame["servos"]
+            for part, wanted in zip((*state["direction"], state["turn"]), after):
+                self.assertAlmostEqual(part, wanted)
+
     def test_invalid_gaits_are_rejected(self):
         for value in ("missing", [], 3):
             with self.subTest(value=value), self.assertRaises(ValueError):
