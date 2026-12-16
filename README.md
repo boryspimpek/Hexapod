@@ -468,7 +468,8 @@ inversion or trim. The robot program rounds angles to 0.1 degrees; the manual
 tool preserves the supplied precision.
 
 `tools.max_step` prints the longest `step_length` for a stance, step height and gait in
-eight directions, and what limits it. It checks the reach of the legs and the servo limits
+eight directions, and what limits it, then the longest one that is safe in every direction,
+also between those eight. It checks the reach of the legs and the servo limits
 over the whole cycle, including the automatic CoM shift, without turning. It does not check
 servo speed and sends nothing to the robot. Omitted options come from `robot/config.py`.
 `tools.max_step_window` shows the same table in a small window with sliders and updates it

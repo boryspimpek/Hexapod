@@ -14,7 +14,7 @@ from tkinter import ttk
 
 from robot import config as cfg
 from simulator import parameter_specs
-from tools.max_step import DIRECTIONS, max_step
+from tools.max_step import DIRECTIONS, max_step, safe_steps
 
 SLIDERS = ("x_offset_front", "y_offset_front", "z_height", "step_height")
 POLL_MS = 50  # co ile okno odbiera gotowe wyniki
@@ -27,7 +27,9 @@ class Calculator(threading.Thread):
         super().__init__(daemon=True)
         self.stance = None
         self.changed = threading.Event()
-        self.results = queue.Queue()  # (ustawienia, kierunek, (krok, co ogranicza))
+        # (ustawienia, kierunek, (krok, co ogranicza)), a na końcu (ustawienia, None, krok
+        # bezpieczny w każdym kierunku, także pomiędzy tymi z tabeli)
+        self.results = queue.Queue()
 
     def update(self, stance):
         self.stance = stance
@@ -35,6 +37,7 @@ class Calculator(threading.Thread):
 
     def run(self):
         waiting = 0  # ile kierunków zostało do policzenia od ostatniej zmiany
+        lengths = {}
         for name, direction in itertools.cycle(DIRECTIONS.items()):
             if not waiting:
                 self.changed.wait()
@@ -42,8 +45,21 @@ class Calculator(threading.Thread):
                 self.changed.clear()
                 waiting = len(DIRECTIONS)
             stance = self.stance
-            self.results.put((stance, name, max_step(direction, *stance)))
+            result = max_step(direction, *stance)
+            self.results.put((stance, name, result))
+            lengths[name] = result[0]
             waiting -= 1
+            if not waiting:
+                self.find_safe(stance, list(lengths.values()))
+
+    def find_safe(self, stance, lengths):
+        safe = None
+        if None not in lengths:
+            for safe in safe_steps(min(lengths), *stance):
+                if self.changed.is_set():
+                    return
+        if not self.changed.is_set():
+            self.results.put((stance, None, safe))
 
 
 class Window(tk.Tk):
@@ -52,7 +68,8 @@ class Window(tk.Tk):
         self.title("Najdłuższy krok")
         self.resizable(False, False)
         self.shown = {}  # kierunek -> (ustawienia, wynik)
-        self.drawn = None  # ustawienia i wyniki, które już widać w tabeli
+        self.safe = None  # (ustawienia, krok bezpieczny w każdym kierunku)
+        self.drawn = None  # ustawienia i wyniki, które już widać w oknie
         self.calculator = Calculator()
 
         settings = ttk.Frame(self, padding=12)
@@ -107,23 +124,26 @@ class Window(tk.Tk):
         self.after(POLL_MS, self.show_results)
         while not self.calculator.results.empty():
             stance, name, result = self.calculator.results.get()
-            self.shown[name] = (stance, result)
-        if (self.stance, self.shown) == self.drawn:
+            if name is None:
+                self.safe = (stance, result)
+            else:
+                self.shown[name] = (stance, result)
+        if (self.stance, self.shown, self.safe) == self.drawn:
             return
-        self.drawn = (self.stance, dict(self.shown))
+        self.drawn = (self.stance, dict(self.shown), self.safe)
         ready = [name for name, (stance, _) in self.shown.items() if stance == self.stance]
         for name, (_, (length, problem)) in self.shown.items():
             color = "black" if name in ready else "gray"  # szary: jeszcze dla starych ustawień
             for label, text in zip(self.rows[name],
                                    ("brak" if length is None else f"{length} mm", problem)):
                 label.config(text=text, foreground=color)
-        if len(ready) < len(DIRECTIONS):
+        if self.safe is None or self.safe[0] != self.stance:
             self.summary.config(text="liczę…", foreground="gray")
         else:
-            lengths = [length for _, (length, _) in self.shown.values()]
+            safe = self.safe[1]
             self.summary.config(foreground="black", text=(
-                "Nawet krok w miejscu się nie mieści" if None in lengths
-                else f"Bezpiecznie w każdym kierunku: {min(lengths)} mm"))
+                "Nawet krok w miejscu się nie mieści" if safe is None
+                else f"Bezpiecznie w każdym kierunku,\ntakże pośrednim: {safe} mm"))
 
 
 if __name__ == "__main__":
