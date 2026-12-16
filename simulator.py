@@ -37,14 +37,14 @@ ASSETS = Path(__file__).resolve().parent / "simulator"
 ASSET_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
                ".svg": "image/svg+xml"}
 PARAMETER_SPECS = {
-    "trot_gait_speed": {"min": 0, "max": 5, "step": 0.05, "unit": "Hz"},
-    "crawl_gait_speed": {"min": 0, "max": 5, "step": 0.05, "unit": "Hz"},
-    "step_length": {"min": 0, "max": 250, "step": 1, "unit": "mm"},
-    "step_height": {"min": 0, "max": 100, "step": 1, "unit": "mm"},
+    "trot_gait_speed": {"min": 0, "max": 2, "step": 0.05, "unit": "Hz"},
+    "crawl_gait_speed": {"min": 0, "max": 1, "step": 0.05, "unit": "Hz"},
+    "step_length": {"min": 0, "max": 150, "step": 1, "unit": "mm"},
+    "step_height": {"min": 0, "max": 80, "step": 1, "unit": "mm"},
     # "turn_step_angle": {"min": 0, "max": 30, "step": 0.5, "unit": "deg"},
-    "z_height": {"min": -200, "max": 200, "step": 1, "unit": "mm"},
+    "z_height": {"min": cfg.HEIGHT_LIMITS[0], "max": cfg.HEIGHT_LIMITS[1], "step": 1, "unit": "mm"},
     "x_offset_front": {"min": 0, "max": 150, "step": 1, "unit": "mm"},
-    "y_offset_front": {"min": 0, "max": 250, "step": 1, "unit": "mm"},
+    "y_offset_front": {"min": 0, "max": 150, "step": 1, "unit": "mm"},
     # "x_offset_rear": {"min": -150, "max": 150, "step": 1, "unit": "mm"},
     # "y_offset_rear": {"min": 50, "max": 250, "step": 1, "unit": "mm"},
 }

@@ -457,6 +457,8 @@ python simulator.py
 python -m tools.manual_servos
 python -m tools.calibrate_servos
 python tools/print_angles.py
+python -m tools.max_step --x 100 --y 100 --z -50 --height 60 --gait crawl
+python -m tools.max_step_window
 python -m robot.joystick
 ```
 
@@ -464,6 +466,13 @@ Robot control and gamepad diagnostics require `pygame`.
 Manual control accepts final servo angles: it applies limits without reapplying
 inversion or trim. The robot program rounds angles to 0.1 degrees; the manual
 tool preserves the supplied precision.
+
+`tools.max_step` prints the longest `step_length` for a stance, step height and gait in
+eight directions, and what limits it. It checks the reach of the legs and the servo limits
+over the whole cycle, including the automatic CoM shift, without turning. It does not check
+servo speed and sends nothing to the robot. Omitted options come from `robot/config.py`.
+`tools.max_step_window` shows the same table in a small window with sliders and updates it
+while they move; gray values still belong to the previous settings.
 
 ### Servo trim calibration
 

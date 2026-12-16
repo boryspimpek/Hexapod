@@ -106,10 +106,10 @@ class GaitParameterTests(unittest.TestCase):
 
     def test_rear_offsets_mirror_front_and_world_coordinates(self):
         before = simulate({})
-        settings = {"x_offset_front": 25, "y_offset_front": 180, "z_height": -60}
+        settings = {"x_offset_front": 25, "y_offset_front": 140, "z_height": -60}
         frame = simulate(settings)
         for name, leg in frame["legs"].items():
-            x, y = (25, 180) if name.endswith("f") else (-25, 180)
+            x, y = (25, 140) if name.endswith("f") else (-25, 140)
             self.assertEqual(leg["target"], (x, y, -60))
             origin = cfg.LEG_ORIGINS[name]
             self.assertEqual(leg["target_world"],
@@ -120,7 +120,7 @@ class GaitParameterTests(unittest.TestCase):
         moving = simulate({**settings, "phase": .125, "ramp": 1, "x": 1})
         baseline = simulate({"phase": .125, "ramp": 1, "x": 1, "z_height": -60})
         for name in cfg.LEGS:
-            x, y = (25, 180) if name.endswith("f") else (-25, 180)
+            x, y = (25, 140) if name.endswith("f") else (-25, 140)
             side = 1 if name.startswith("l") else -1
             a, b = moving["legs"][name]["target_world"], baseline["legs"][name]["target_world"]
             self.assertAlmostEqual(a[0] - b[0], x - cfg.p_start[name][0])

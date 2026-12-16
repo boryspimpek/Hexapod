@@ -199,18 +199,19 @@ class LiveDriveTests(LiveDriveCase):
         self.assertEqual(self.live.frame["gait"], "crawl")
 
     def test_unreachable_stance_keeps_the_previous_one(self):
-        with self.assertRaises(ValueError):
-            self.request("start", z_height=-200)
+        far = {"z_height": -110, "x_offset_front": 150, "y_offset_front": 150}
+        with self.assertRaisesRegex(ValueError, "poza zasięgiem"):
+            self.request("start", **far)
         self.assertFalse(self.lock.taken)
         self.start()
-        response = self.run_for(.2, z_height=-200)
+        response = self.run_for(.2, **far)
         self.assertEqual(response["z_height"], cfg.z_height)
         self.assertTrue(response["live"]["error"])
         self.assertEqual(self.live.frame["ground"], cfg.z_height)
         self.assertFalse(self.run_for(.1)["live"]["error"])
 
     def test_step_out_of_reach_waits_for_released_sticks(self):
-        far = {"step_length": 250, "y_offset_front": 170, "x_offset_front": 100}
+        far = {"step_length": 150, "y_offset_front": 150, "x_offset_front": 120}
         self.start(**far)
         response = self.run_for(3, x=1, **far)
         self.assertIn("Puść drążki", response["live"]["error"])

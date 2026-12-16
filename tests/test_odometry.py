@@ -104,7 +104,7 @@ class OdometryTests(unittest.TestCase):
         traveling = self.sequence({"x": 1})[-1]
         before = simulate({})
         changed = simulate({"odometry": before["odometry"], "x_offset_front": 100,
-                            "x_offset_rear": -100, "y_offset_front": 170})
+                            "x_offset_rear": -100, "y_offset_front": 140})
         self.assertEqual(changed["odometry"]["position"], before["odometry"]["position"])
         self.assertNotEqual(traveling["odometry"]["position"], before["odometry"]["position"])
         self.assertEqual(simulate({}), before)
