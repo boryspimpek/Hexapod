@@ -291,6 +291,20 @@ class GaitTests(unittest.TestCase):
         self.assertLess(sideways, 140)
         self.assertLess(turning, forward)
 
+    def test_step_is_the_shortest_where_no_step_fits_the_servo_limits(self):
+        stance = (60, -50, 135, 5, -135, 5)  # the coxas are past their limits at any step sideways
+        self.assertEqual(motion.longest_step(90, 0, "crawl", False, *stance), 20)
+        self.assertGreater(motion.longest_step(0, 0, "crawl", False, *stance), 20)
+
+    def test_shown_step_is_known_before_walking(self):
+        data = {"gait": "trot", "requested_gait": "trot", "step_length": 190, "z_height": -50,
+                "x_offset_front": 100, "y_offset_front": 100}
+        standing = simulate(data)["step"]
+        self.assertLess(standing, 190)
+        self.assertEqual(simulate({**data, "x": 1})["step"], standing)
+        self.assertEqual(simulate({**data, "step_length": 40})["step"], 40)
+        self.assertIsNone(simulate({**data, "right_x": 1})["step"])  # turning on the spot
+
     def test_unknown_step_limit_keeps_the_stride_until_it_is_ready(self):
         kept = ("direction", "stride", "turn", "turn_stride")
         state, _ = step_motion({**initial_state(), "gait": "crawl", "requested_gait": "crawl"}, 0, 0, .02)

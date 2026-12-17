@@ -30,8 +30,9 @@ export function updateTelemetry(frame) {
   const walking = frame.ramp > 0, support = frame.support;
   show(cell("gait"), frame.mode === "servos" ? NONE : frame.gait);
   show(cell("phase"), walking ? frame.phase.toFixed(2) : NONE);
-  // Shorter than the slider with the stick part way or where a leg cannot reach.
-  show(cell("step"), (walking && frame.direction.some(Boolean) ? `${Math.round(frame.stride)} mm` : NONE).padEnd(6));
+  // Shorter than the slider with the stick part way or where a leg cannot reach. Standing:
+  // the step straight ahead with these sliders.
+  show(cell("step"), (frame.step == null ? NONE : `${Math.round(frame.step)} mm`).padEnd(6));
   const {label, value} = stabilityReading(support);
   show(cell("margin-label"), value === null ? "CoM margin" : label);
   show(cell("margin"), value === null ? NONE.padEnd(8) : `${value.toFixed(1)} mm`.padStart(8), value === null ? "" : support.level);

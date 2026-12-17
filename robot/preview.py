@@ -90,6 +90,7 @@ def simulate(data):
     odometry, held = read_odometry(data.get("odometry")), motion["held"]
     if any(motion["carried"]):
         odometry = move_body(odometry, motion["carried"])
+    frame["step"] = motion["step"]
     body_offset = frame["body_offset"]
     planned_rotation = body_rotation = frame["body_rotation"]
     geometry = {}

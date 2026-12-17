@@ -155,12 +155,11 @@ def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
     """Najdłuższy krok (co 5 mm) w kierunku `angle` [°, 0 = przód, 90 = prawo].
 
     W całym cyklu, razem z ruchem korpusu, nogi muszą sięgać, a serwa mieścić się
-    w limitach. Gdy limity obcina sama postawa (nawet przy kroku 20 mm), liczy się
-    tylko zasięg.
+    w limitach. Gdy nie wystarcza do tego nawet krok 20 mm, zostaje 20 mm.
     """
     direction = (math.cos(math.radians(angle)), math.sin(math.radians(angle)))
 
-    def reaches(length, within_limits):
+    def reaches(length):
         try:
             frames = (calculate_frame(
                 i / REACH_SAMPLES, 1.0, direction, step_length=length, step_height=step_height,
@@ -168,26 +167,25 @@ def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
                 x_offset_rear=x_offset_rear, y_offset_rear=y_offset_rear,
                 turn=turn_angle, turn_step_angle=1.0, gait=gait, reverse=reverse)
                 for i in range(REACH_SAMPLES))
-            return all(not within_limits or
-                       abs(apply_offsets(cfg.LEGS[name][joint][cfg.SERVO_ID], raw)
+            return all(abs(apply_offsets(cfg.LEGS[name][joint][cfg.SERVO_ID], raw)
                            - leg["servo_angles"][joint]) < 1e-6
                        for frame in frames for name, leg in frame["legs"].items()
                        for joint, raw in zip(JOINT_NAMES, leg["raw_angles"]))
         except ValueError:
             return False
 
-    def search(within_limits):
+    def search():
         """Najdłuższy dobry krok; None, gdy nawet 20 mm jest za długie.
 
         Od ostatniego wyniku coraz większymi odstępami, potem połowienie: sąsiednie
         kierunki i skręty mają podobne wyniki, więc wystarcza kilka sprawdzeń.
         """
         start, step = _last_longest.get((gait, reverse), LONGEST_STEP // 2), 5
-        if reaches(start, within_limits):
+        if reaches(start):
             good, bad = start, LONGEST_STEP + 5
             while good < LONGEST_STEP:
                 longer = min(LONGEST_STEP, good + step)
-                if not reaches(longer, within_limits):
+                if not reaches(longer):
                     bad = longer
                     break
                 good, step = longer, 2 * step
@@ -197,16 +195,16 @@ def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
                 if bad <= 20:
                     return None
                 shorter = max(20, bad - step)
-                if reaches(shorter, within_limits):
+                if reaches(shorter):
                     good = shorter
                 else:
                     bad, step = shorter, 2 * step
         while bad - good > 5:
             middle = (good + bad) // 10 * 5
-            good, bad = (middle, bad) if reaches(middle, within_limits) else (good, middle)
+            good, bad = (middle, bad) if reaches(middle) else (good, middle)
         return good
 
-    longest = search(True) or search(False) or 20
+    longest = search() or 20
     _last_longest[gait, reverse] = longest
     return longest
 

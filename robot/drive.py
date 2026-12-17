@@ -10,7 +10,7 @@ from . import config as cfg
 from . import poses as pose_library
 from . import stances as stance_library
 from .gait import gait_settings, next_gait
-from .motion import JOINT_NAMES, smooth_toward, step_motion
+from .motion import JOINT_NAMES, smooth_toward, step_limit, step_motion
 from .pose_hold import (MAX_STEPS, advance_hold, body_shift, is_busy, is_stopped, read_hold,
                         stance_target)
 from .servos import correct_angle
@@ -181,11 +181,26 @@ def motion_settings(parameters, offsets):
     return settings
 
 
+def shown_step(frame, settings):
+    """Krok na ekran [mm]: bieżący, a gdy robot stoi, taki, jaki zrobiłby prosto do przodu.
+
+    None przy obrocie w miejscu i dopóki wynik się liczy.
+    """
+    if frame["ramp"] > 0:
+        return frame["stride"] if any(frame["direction"]) else None
+    limit = step_limit((1.0, 0.0), 0.0, frame["gait"], False, settings["step_height"],
+                       settings["z_height"], *(settings.get(name) for name in (
+                           "x_offset_front", "y_offset_front", "x_offset_rear", "y_offset_rear")))
+    longest = gait_settings(frame["gait"]).get("max_step_length", math.inf)
+    return None if limit is None else min(settings["step_length"], longest, limit)
+
+
 def drive_step(data):
     """Jedna chwila trybu Drive: (klatka step_motion() z komendami dla robota, dane do rysowania).
 
     Dane do rysowania: "held" - nogi ustawia pozycja albo zmiana postawy, nie chód; "moving" -
-    chód przesuwa robota; "carried" - przesunięcie korpusu, w którym przerwano zmianę postawy.
+    chód przesuwa robota; "carried" - przesunięcie korpusu, w którym przerwano zmianę postawy;
+    "step" - krok do pokazania (shown_step).
     """
     asked = read_request(data)
     # A saved pose or sequence in Drive (pad buttons): locks the controls until it gets there.
@@ -261,6 +276,6 @@ def drive_step(data):
                  stance=stance_target(hold), z_height=parameters["z_height"],
                  previous_dpad=dpad, previous_gait_button=asked["gait_button"])
     return frame, {
-        "held": bool(held_angles), "carried": carried,
+        "held": bool(held_angles), "carried": carried, "step": shown_step(frame, settings),
         "moving": (parameters[f"{frame['gait']}_gait_speed"] > 0
                    and (asked["ramp"] > 0 or frame["ramp"] > 0))}
