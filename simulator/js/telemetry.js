@@ -48,5 +48,5 @@ export function updateTelemetry(frame) {
   show(cell("heading"), signed(Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 180 / Math.PI, 1, 6, "°"));
   show(cell("x"), signed(position[0], 0, 5, " mm"));
   show(cell("y"), signed(position[1], 0, 5, " mm"));
-  show(cell("frame"), `${period.toFixed(0)} ms`.padStart(5));
+  show(cell("frame"), `${period.toFixed(0)} ms`.padStart(6));
 }

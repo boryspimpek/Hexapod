@@ -39,6 +39,7 @@ export function lockMotion(locked) {
   if (locked === app.locked) return;
   app.locked = locked;  // first: a field that loses the focus may still report its value
   document.querySelectorAll("[data-moves-robot]").forEach(control => { control.inert = locked; });
+  $("motion-stop").classList.toggle("moving", locked);
 }
 
 // Message over the 3D view (robot link, sliders); click it to dismiss.

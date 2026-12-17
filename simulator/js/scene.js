@@ -139,8 +139,9 @@ function positionSegment(mesh, start, end, radius) {
 }
 
 // Camera: left drag rotates, middle drag pans, the wheel zooms.
-let azimuth = -0.9;
-let elevation = 0.45;
+// The start: from behind and a bit from the right, so W drives the robot away from the viewer.
+let azimuth = Math.PI + 0.35;
+let elevation = 0.5;
 let cameraDistance = 960;  // the view sits between the side panels: start a bit farther
 const cameraTarget = new THREE.Vector3(40, 0, -40);
 const panRight = new THREE.Vector3();
@@ -200,7 +201,8 @@ function resize() {
   if (!width || !height) return;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
-  camera.updateProjectionMatrix();
+  // Everything a bit higher: the 2D view and the controls cover the bottom corners.
+  camera.setViewOffset(width, height, 0, 0.09 * height, width, height);
 }
 new ResizeObserver(resize).observe(viewport);
 resize();

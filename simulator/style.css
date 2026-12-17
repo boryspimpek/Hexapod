@@ -444,7 +444,7 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 .segmented label + label, .segmented button + button {border-left: 1px solid var(--line-strong);}
 .segmented label:hover, .segmented button:hover {color: var(--text);}
 .segmented input {position: absolute; opacity: 0; pointer-events: none;}
-.segmented label:has(input:checked), .segmented button[aria-pressed="true"] {background: #3c4146; color: var(--text);}
+.segmented label:has(input:checked), .segmented button[aria-pressed="true"] {background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); color: var(--text);}
 .segmented label:has(input:focus-visible), .segmented button:focus-visible {outline: 2px solid var(--accent); outline-offset: -2px;}
 
 .field {display: grid; grid-template-columns: 118px 1fr; align-items: center; margin-bottom: 10px;}
@@ -480,8 +480,10 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
   border-bottom: 1px solid var(--line);
 }
 .seq-item.active {background: var(--accent-soft); box-shadow: -3px 0 var(--accent);}
-.seq-item-name {display: flex; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;}
-.seq-item-name small {margin-left: auto; color: var(--muted); font: 12px/1.5 var(--mono);}
+.seq-item-name {display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap;}
+.seq-item-name span {overflow: hidden; text-overflow: ellipsis;}
+.seq-item-name small {flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;}
+.seq-item.active small {display: none;}  /* the progress takes its place */
 .seq-item-progress {color: var(--accent); font: 12px var(--mono);}
 .seq-item-progress {grid-column: 3;}
 .seq-item .icon-button {grid-column: 4; width: 36px; font-size: 12px;}
@@ -566,6 +568,9 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 .view-toolbar .segmented {flex: none; margin: 0;}
 .view-toolbar .segmented label {line-height: 24px;}
 .view-toolbar .button {flex: none; height: 26px;}
+/* Stays in view, over the other button, when the toolbar has no room. */
+#motion-stop {position: sticky; right: 0; box-shadow: 0 0 0 8px var(--panel);}
+#motion-stop.moving {border-color: var(--near); background: var(--near); color: var(--background); font-weight: 600;}
 .toggle {display: inline-flex; align-items: center; gap: 6px; cursor: pointer;}
 .toggle input {margin: 0;}
 .support-legend {display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 1; gap: 0 12px; height: 1.5em; overflow: hidden; color: var(--muted); font-size: 12px;}
@@ -662,6 +667,9 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 #telemetry > div:first-child {border-left: 0;}
 #telemetry dt {color: var(--muted); font-size: 11px; line-height: 1.3;}
 #telemetry dd {margin: 0; font: 13px/1.5 var(--mono); white-space: pre;}
+/* Room for the longest text, so the fields after them do not move. */
+#tm-margin {min-width: calc(8ch + 15px);}  /* with the colored square */
+#tm-limits {min-width: 9ch;}
 #telemetry dd i {color: var(--muted); font-style: normal;}
 #telemetry dd.limit {color: var(--warning);}
 #tm-contact span {display: inline-block; width: 24px; margin-right: 3px; outline: 1px solid var(--line-strong); color: var(--muted); font-size: 11px; line-height: 17px; text-align: center;}

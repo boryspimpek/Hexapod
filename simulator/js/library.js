@@ -233,10 +233,12 @@ function renderSequenceList() {
     row.className = "seq-item"; row.dataset.name = name;
     const play = playButton(`Play "${name}"`, !saved.length, () => playSequence(name));
     const label = document.createElement("span");
-    label.className = "seq-item-name"; label.textContent = name; label.title = name;
+    label.className = "seq-item-name"; label.title = name;
+    const title = document.createElement("span");
+    title.textContent = name;
     const meta = document.createElement("small");
     meta.textContent = `${saved.length} ${saved.length === 1 ? "step" : "steps"} · ${total.toFixed(1)} s`;
-    label.append(meta);
+    label.append(title, meta);
     const state = document.createElement("span");
     state.className = "seq-item-progress";
     const edit = makeButton("Edit", `Edit "${name}"`, false, () => editSequence(name), "icon-button");

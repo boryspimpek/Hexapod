@@ -23,7 +23,8 @@ every control does and where the buttons get their actions (see [Pad buttons](#p
 Playing a quick pose, a library pose or a sequence from its list in Drive switches to Pose;
 pad buttons do not. The right panel holds the settings of the current mode. Panels can be hidden with the buttons at both ends of the
 top bar, and cards can be collapsed; both are remembered. The view options are above the 3D
-view and the pad/keyboard input is in its bottom-right corner.
+view, together with **Reset position** and **■ Stop** (amber while there is a movement to stop),
+and the pad/keyboard input is in its bottom-right corner.
 
 The line under the view is the telemetry: gait, phase, the step in use, the CoM margin, the
 feet on the ground, joints at a servo limit, height, roll, pitch, heading, position and the
@@ -159,6 +160,7 @@ When the body is lowered or tilted until its underside touches the ground, the r
 on it in both modes, instead of the floor cutting through the body. A lowered robot lies on
 the bottom plate (`BODY_BOTTOM_*` in `robot/config.py`), a tilted one leans on the coxa
 brackets (`COXA_BOTTOM_*`). Legs of a robot lying on its belly do not move it.
+The 3D view starts from behind the robot, so forward is away from you.
 **Follow robot** toggles camera tracking while preserving camera rotation,
 zoom, and pan. **Reset position** returns the robot's world position and heading
 to their starting values. Each browser tab has its own travel state; reloading
