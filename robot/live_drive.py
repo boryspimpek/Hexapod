@@ -6,18 +6,18 @@ przysyła tylko drążki i ustawienia, więc jej przycięcie nie zatrzymuje nogi
 kroku. Robotem steruje jedna karta naraz ("owner"), łącze jest wtedy zajęte
 (robot/link_lock.py).
 """
-import ctypes
 import math
-import sys
 import threading
 import time
 import traceback
 
 from . import config as cfg
+from .drive import PARAMETER_SPECS
 from .link_lock import RobotLinkBusy, acquire_robot_link
 from .motion import smoothstep
 from .odometry import read_odometry
 from .pose_hold import is_busy, is_stopped
+from .preview import simulate
 from .servo_driver import move_toward, start_pose
 from .transport import open_socket, send_servos
 
@@ -27,23 +27,6 @@ STATE_KEYS = ("phase", "ramp", "direction", "turn", "gait", "requested_gait", "r
               "stride", "turn_stride", "odometry", "body_pose", "contacts", "pose")
 # Ustawienia, których skok byłby skokiem stóp: robot dojeżdża do nich z RATE.
 RATED_SETTINGS = {"z_height", "x_offset_front", "y_offset_front", "step_height"}
-
-
-def keep_full_speed():
-    """Windows: nie spowalniaj tego procesu, gdy działa w tle (na wierzchu jest przeglądarka).
-
-    Bez tego planer CoM (crawl, rozpędzanie i wyhamowanie kroku) liczy klatkę
-    3-4 razy dłużej. Gdy system tego nie obsługuje, nic się nie dzieje.
-    """
-    if sys.platform != "win32":
-        return
-    # PROCESS_POWER_THROTTLING_STATE: wersja 1, EXECUTION_SPEED pod kontrolą i wyłączone.
-    state = (ctypes.c_ulong * 3)(1, 1, 0)
-    kernel32 = ctypes.windll.kernel32
-    process_power_throttling = 4
-    kernel32.SetProcessInformation(ctypes.c_void_p(kernel32.GetCurrentProcess()),
-                                   process_power_throttling, ctypes.byref(state),
-                                   ctypes.sizeof(state))
 
 
 def read_sticks(data):
@@ -66,11 +49,8 @@ class LiveDrive:
     MAX_STEP = 2 * cfg.LOOP_INTERVAL  # najdłuższy ruch w jednej klatce [s]
     RATE = 200.0  # najszybsza zmiana wysokości, rozstawu i uniesienia stóp [mm/s]
 
-    def __init__(self, simulate, setting_names, last_sent=None,
-                 lock_factory=acquire_robot_link, socket_factory=open_socket,
-                 clock=time.monotonic):
-        self.simulate = simulate
-        self.setting_names = tuple(setting_names)
+    def __init__(self, last_sent=None, lock_factory=acquire_robot_link,
+                 socket_factory=open_socket, clock=time.monotonic):
         # Ostatnie komendy wysłane do robota, wspólne z trybem Servos.
         self.last_sent = {} if last_sent is None else last_sent
         self.lock_factory = lock_factory
@@ -227,13 +207,13 @@ class LiveDrive:
 
         simulate() rozstrzyga przy okazji naciśnięcia D-pada i przycisku chodu.
         """
-        keys = self.setting_names + ("gait", "requested_gait", "gait_button",
-                                     "previous_gait_button", "dpad", "previous_dpad", "odometry")
-        return self.simulate({**{key: data[key] for key in keys if key in data},
-                              "pose": pose, "elapsed": 0})
+        keys = (*PARAMETER_SPECS, "gait", "requested_gait", "gait_button",
+                "previous_gait_button", "dpad", "previous_dpad", "odometry")
+        return simulate({**{key: data[key] for key in keys if key in data},
+                         "pose": pose, "elapsed": 0})
 
     def _accept(self, data, probe):
-        self.wanted = {name: float(data[name]) for name in self.setting_names if name in data}
+        self.wanted = {name: float(data[name]) for name in PARAMETER_SPECS if name in data}
         self.wanted["z_height"] = probe["z_height"]
         self.requested_gait = probe["requested_gait"]
         self._remember_buttons(data)
@@ -258,9 +238,9 @@ class LiveDrive:
         problem = ""
         for settings in (slewed, self.settings):
             try:
-                frame = self.simulate({**self.state, **sticks, **settings, **pose_change,
-                                       "requested_gait": self.requested_gait,
-                                       "elapsed": 0 if starting else elapsed})
+                frame = simulate({**self.state, **sticks, **settings, **pose_change,
+                                  "requested_gait": self.requested_gait,
+                                  "elapsed": 0 if starting else elapsed})
             except ValueError as error:
                 problem = str(error)
                 continue

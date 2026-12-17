@@ -15,16 +15,9 @@ from .kinematics import forward_kinematics, inverse_kinematics
 from .link_lock import acquire_robot_link
 from .motion import JOINT_NAMES, calculate_frame, smoothstep
 from .poses import leg_from_foot
-from .servos import JOINTS, apply_offsets, correct_angle, limit_angle
-from .stances import load_stances, stance_legs
+from .servos import JOINTS, apply_offsets, command_to_geometric, correct_angle, limit_angle
+from .stances import start_legs
 from .transport import open_socket, send_servos
-
-
-def command_to_geometric(servo_id, command):
-    """Komenda serwa -> kąt logiczny (konwencja IK/FK, bez trimu i inwersji)."""
-    data = JOINTS[servo_id]
-    angle = command - data[cfg.TRIM]
-    return 180.0 - angle if data[cfg.INVERTED] else angle
 
 
 def command_feet(commands):
@@ -41,11 +34,6 @@ def command_feet(commands):
 def start_pose():
     """Komendy postawy z configu (IK, inwersja, trim, limity); blisko niej wstaje też ESP."""
     return dict(calculate_frame()["servos"])
-
-
-def start_legs():
-    """Pozycja startowa w symulatorze, czyli postawa Normal: kąty logiczne {noga: {staw: kąt}}."""
-    return stance_legs(load_stances()["normal"])
 
 
 def move_toward(current, target, max_step):

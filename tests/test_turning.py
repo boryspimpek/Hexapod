@@ -8,7 +8,7 @@ from robot import config as cfg
 from robot.joystick import get_r1
 from robot.gait import gait_settings
 from robot.motion import calculate_frame, initial_state, step_motion
-from simulator import simulate, world_point
+from robot.preview import simulate, world_point
 from tests.test_motion_direction import quarter_steps
 
 

@@ -6,8 +6,27 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from robot import config as cfg
-from robot.servos import JOINTS
+from robot.servos import JOINTS, command_to_geometric
 from tools import calibrate_servos as calibration
+
+
+class FemurLimitTests(unittest.TestCase):
+    def test_changed_trim_moves_the_limits_of_all_femurs(self):
+        measured = {"lf": (2, False, (40, 180), -5.0), "rf": (5, True, (0, 140), -.5),
+                    "lr": (8, True, (0, 140), 1.0), "rr": (11, False, (40, 180), -2.0)}
+        legs = cfg.narrow_femurs({leg: {"femur": spec} for leg, spec in measured.items()})
+        self.assertEqual({leg: joints["femur"][cfg.LIMITS] for leg, joints in legs.items()},
+                         {"lf": (40, 174.5), "rf": (0, 134.5), "lr": (1.5, 136), "rr": (43, 177.5)})
+
+    def test_all_femurs_reach_the_same_on_the_robot_and_in_the_preview(self):
+        robot, preview = set(), set()
+        for joints in cfg.LEGS.values():
+            sid, inverted, limits, _ = joints["femur"]
+            robot.add(tuple(sorted(round(command_to_geometric(sid, a), 2) for a in limits)))
+            preview.add(tuple(sorted(round(180 - a if inverted else a, 2)
+                                     for a in cfg.SIM_LIMITS[sid])))
+        self.assertEqual(len(robot), 1)
+        self.assertEqual(robot, preview)
 
 
 class ServoCalibrationTests(unittest.TestCase):

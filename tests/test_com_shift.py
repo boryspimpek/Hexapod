@@ -7,7 +7,7 @@ from robot import com_planner, config as cfg
 from robot.com_planner import _projector, feasible_region, project
 from robot.gait import gait_settings, swing_windows
 from robot.motion import calculate_frame, initial_state, step_motion
-from simulator import simulate
+from robot.preview import simulate
 
 MOVES = ({"x": 1}, {"y": 1}, {"y": -1}, {"x": .6, "y": -.6},
          {"right_x": 1}, {"y": -.5, "right_x": .5})

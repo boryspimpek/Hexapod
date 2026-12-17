@@ -20,8 +20,8 @@ def limit_angle(servo_id, angle_deg):
     return max(lo, min(hi, angle_deg))
 
 
-# def remove_offsets(servo_id, command):
-#     """Odtwarza kąt w konwencji IK/FK z komendy serwa."""
-#     data = JOINTS[servo_id]
-#     angle = command - data[TRIM]
-#     return 180 - angle if data[INVERTED] else angle
+def command_to_geometric(servo_id, command):
+    """Komenda serwa -> kąt logiczny (konwencja IK/FK, bez trimu i inwersji)."""
+    data = JOINTS[servo_id]
+    angle = command - data[TRIM]
+    return 180.0 - angle if data[INVERTED] else angle

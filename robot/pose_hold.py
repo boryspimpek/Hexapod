@@ -23,8 +23,7 @@ import math
 from . import config as cfg
 from .motion import smoothstep
 from .poses import check_legs
-from .servo_driver import start_legs
-from .stances import change_at, change_seconds, check_stance
+from .stances import change_at, change_seconds, check_stance, start_legs
 
 KINDS = ("pose", "sequence", "stance", "stopped", "start")
 MAX_STEPS = 100  # stan wraca do przeglądarki i z powrotem w każdej klatce podglądu

@@ -4,9 +4,10 @@ from unittest.mock import patch
 
 import tests  # noqa: F401, config stances instead of the saved ones
 from robot import config as cfg
+from robot.drive import parameter_specs
 from robot.gait import gait_settings
 from robot.motion import initial_state, step_motion
-from simulator import simulate, parameter_specs
+from robot.preview import simulate
 
 
 def swing_phase(fraction, leg="rf", gait="trot"):

@@ -10,8 +10,8 @@ from robot.gait import gait_settings, next_gait
 from robot.joystick import get_gait_button
 from robot import motion
 from robot.motion import calculate_frame, initial_state, step_limit, step_motion
+from robot.preview import simulate, world_point
 from robot.step_limits import StepLimits
-from simulator import simulate, world_point
 from tools.max_step import max_step
 
 

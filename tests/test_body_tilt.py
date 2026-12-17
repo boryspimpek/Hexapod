@@ -6,7 +6,7 @@ import main
 from robot import config as cfg
 from robot.kinematics import forward_kinematics
 from robot.motion import calculate_frame
-from simulator import simulate, world_point
+from robot.preview import simulate, world_point
 
 
 class BodyTiltTests(unittest.TestCase):

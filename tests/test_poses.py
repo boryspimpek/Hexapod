@@ -13,7 +13,7 @@ from robot import poses
 from robot.motion import JOINT_NAMES
 from robot.config import FEMUR_OFFSET, TIBIA_OFFSET
 from robot.kinematics import forward_kinematics
-from robot.servo_driver import ServoDriver, command_to_geometric
+from robot.servo_driver import command_feet, command_to_geometric, ServoDriver
 
 
 class FakeLink:
@@ -375,7 +375,7 @@ class FootSliderTests(unittest.TestCase):
     """XYZ sliders: feet set through IK, unreachable legs stay put."""
 
     def feet(self, driver):
-        return simulator.command_feet(driver.snapshot(poll=False)["target"])
+        return command_feet(driver.snapshot(poll=False)["target"])
 
     def test_moves_one_foot_and_keeps_the_others(self):
         driver = make_driver()
@@ -478,7 +478,7 @@ class AllLegsOffsetTests(unittest.TestCase):
     """"All legs" group: one [dx, dy, dz] added to every foot, in leg axes."""
 
     def feet(self, driver):
-        return simulator.command_feet(driver.snapshot(poll=False)["target"])
+        return command_feet(driver.snapshot(poll=False)["target"])
 
     def test_every_foot_moves_by_the_offset(self):
         driver = make_driver()

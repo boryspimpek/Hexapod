@@ -5,7 +5,7 @@ import unittest
 from robot import config as cfg
 from robot.gait import gait_settings
 from robot.motion import calculate_frame
-from simulator import world_point
+from robot.preview import world_point
 
 
 def quarter_steps(swing_ratio):

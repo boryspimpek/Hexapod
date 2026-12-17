@@ -3,7 +3,7 @@ import math
 import unittest
 
 from robot.body import body_center
-from simulator import simulate
+from robot.preview import simulate
 
 
 def world_foot(frame, name):

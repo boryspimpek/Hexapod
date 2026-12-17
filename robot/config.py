@@ -93,67 +93,63 @@ FEMUR_OFFSET = 15.0  # korekta uwzględniająca wygięcie segmentu femur
 # Trimy femurów dobrane 2026-12-17 tak, żeby prześwit robota zgadzał się z z_height.
 # Trimy dobiera się w "zero" i "home". Nogi wyprostowane na leżąco (strech, lie1-lie4) mają
 # osobną wysokość każdej stopy w poses.json, bo jeden trim nie pasuje do obu końców zakresu tibii.
-# femury: limity zwężone do wspólnego zakresu logicznego 43.5-179.5 (oryg. 40-180 / 0-140),
-# zależą od trimów, po zmianie trimu przelicz.
+# Limity to zmierzony zakres serwa. Po zmianie trimu nic się tu nie przelicza: wspólny zakres
+# femurów i limity podglądu liczą się same, pod tabelą.
 SERVO_ID, INVERTED, LIMITS, TRIM = 0, 1, 2, 3
 
 LEGS = {
     'lf': {
         'coxa':  (1,  True,  (35, 160),  0.0),
-        'femur': (2,  False, (40, 176), -3.5),
+        'femur': (2,  False, (40, 180), -3.5),
         'tibia': (3,  False, (0, 150),   0.0),
     },
     'rf': {
         'coxa':  (4,  False, (20, 145),  0.0),
-        'femur': (5,  True,  (0, 136),   -0.5),
+        'femur': (5,  True,  (0, 140),  -0.5),
         'tibia': (6,  True,  (30, 180),  0.0),
     },
     'lr': {
         'coxa':  (7,  True,  (20, 145),  0.0),
-        'femur': (8,  True,  (1.5, 137.5), 1.0),
+        'femur': (8,  True,  (0, 140),   1.0),
         'tibia': (9,  True,  (30, 180),  0.0),
     },
     'rr': {
         'coxa':  (10, False, (35, 160),  0.0),
-        'femur': (11, False, (41.5, 177.5), -2.0),
+        'femur': (11, False, (40, 180), -2.0),
         'tibia': (12, False, (0, 150),   0.0),
     },
 }
 
-# Zmierzone (oryginalne) limity wszystkich serw, w przestrzeni serwa, Limity w LEGS mogą być z nich pochodną (np. femury zwężone pod trimy).
-MEASURED_LIMITS = {
-    1:  (35, 160),   # lf coxa
-    2:  (40, 180),   # lf femur
-    3:  (0, 150),    # lf tibia
-    4:  (20, 145),   # rf coxa
-    5:  (0, 140),    # rf femur
-    6:  (30, 180),   # rf tibia
-    7:  (20, 145),   # lr coxa
-    8:  (0, 140),    # lr femur
-    9:  (30, 180),   # lr tibia
-    10: (35, 160),   # rr coxa
-    11: (40, 180),   # rr femur
-    12: (0, 150),    # rr tibia
-}
 
-# Limity symulatora: przestrzeń serwa, BEZ trimów, wpisane ręcznie.
-# Femury: wspólny zakres logiczny 43.5-179.5 (jak na robocie po zwężeniu limitów).
-# Odwrócone (5, 8) mają odbicie: 180 - 179.5 = 0.5, 180 - 43.5 = 136.5.
-# Po zmianie trimu femurów przelicz je od nowa z MEASURED_LIMITS.
-SIM_LIMITS = {
-    1:  (35, 160),   # lf coxa
-    2:  (43.5, 179.5),  # lf femur
-    3:  (0, 150),    # lf tibia
-    4:  (20, 145),   # rf coxa
-    5:  (0.5, 136.5),  # rf femur (odwrócony)
-    6:  (30, 180),   # rf tibia
-    7:  (20, 145),   # lr coxa
-    8:  (0.5, 136.5),  # lr femur (odwrócony)
-    9:  (30, 180),   # lr tibia
-    10: (35, 160),   # rr coxa
-    11: (43.5, 179.5),  # rr femur
-    12: (0, 150),    # rr tibia
-}
+def _shift(limits, angle):
+    return tuple(round(limit + angle, 3) for limit in limits)
+
+
+def _mirror(limits, inverted):
+    return (180.0 - limits[1], 180.0 - limits[0]) if inverted else limits
+
+
+def narrow_femurs(legs):
+    """Limity femurów zwężone do zakresu, który mają wszystkie nogi, żeby sięgały tak samo.
+
+    Trim przesuwa zakres nogi względem zakresu serwa, więc wspólny zakres zależy od trimów.
+    """
+    ranges = [_mirror(_shift(limits, -trim), inverted)
+              for _, inverted, limits, trim in (joints["femur"] for joints in legs.values())]
+    common = (max(low for low, _ in ranges), min(high for _, high in ranges))
+    narrowed = {}
+    for name, joints in legs.items():
+        servo_id, inverted, _, trim = joints["femur"]
+        limits = _shift(_mirror(common, inverted), trim)
+        narrowed[name] = {**joints, "femur": (servo_id, inverted, limits, trim)}
+    return narrowed
+
+
+LEGS = narrow_femurs(LEGS)
+
+# Limity podglądu w trybie Drive: te same zakresy co na robocie, ale bez trimów.
+SIM_LIMITS = {servo_id: _shift(limits, -trim) for joints in LEGS.values()
+              for servo_id, _, limits, trim in joints.values()}
 
 ###################################################### --- Geometria --- ####################################################################
 

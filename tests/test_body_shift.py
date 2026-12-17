@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import main
 from robot import config as cfg
 from robot.joystick import get_right_stick
-from simulator import simulate
+from robot.preview import simulate
 
 
 class BodyShiftTests(unittest.TestCase):

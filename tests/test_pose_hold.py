@@ -7,10 +7,12 @@ from unittest.mock import patch
 
 import simulator
 from robot import config as cfg, poses
+from robot.drive import resolve_pose_request
 from robot.kinematics import inverse_kinematics
 from robot.live_drive import LiveDrive
 from robot.motion import JOINT_NAMES
 from robot.pose_hold import is_busy
+from robot.preview import manual_frame, simulate
 from robot.servo_driver import ServoDriver, start_legs, start_pose
 from robot.servos import correct_angle
 from tests.test_live_drive import DT, LiveDriveCase
@@ -54,7 +56,7 @@ class PoseHoldTests(unittest.TestCase):
         once = {key: data.pop(key) for key in ("pose_request", "leave_pose", "stop_pose")
                 if key in data}
         for _ in range(round(seconds / DT)):
-            self.frame = simulator.simulate({**self.state, **data, **once})
+            self.frame = simulate({**self.state, **data, **once})
             once = {}
             # As in the browser: the state travels through JSON.
             self.state = json.loads(json.dumps({key: self.frame[key] for key in STATE}))
@@ -130,7 +132,7 @@ class PoseHoldTests(unittest.TestCase):
         for legs in (ZERO, PAW):
             self.run_for(2, **request(legs))
             commands = dict(self.frame["robot_servos"])
-            pose = simulator.manual_frame({"current": commands, "target": commands,
+            pose = manual_frame({"current": commands, "target": commands,
                                            "sending": False})
             self.assertAlmostEqual(self.frame["ground"], pose["ground"], places=4)
             for a, b in zip(self.frame["body_rotation"], pose["body_rotation"]):
@@ -141,13 +143,13 @@ class PoseHoldTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "poses.json"
             poses.save_pose("zero", ZERO, file)
-            data = simulator.resolve_pose_request({"pose_request": {"name": "zero"}}, file)
+            data = resolve_pose_request({"pose_request": {"name": "zero"}}, file)
             step, = data["pose_request"]["steps"]
             self.assertAlmostEqual(step["legs"]["lf"]["femur"], ZERO["lf"]["femur"], delta=.05)
             poses.save_pose("high", HIGH, file)
             poses.save_sequence("wave", [{"pose": "zero", "duration": .4},
                                          {"pose": "high", "duration": 2}], file)
-            data = simulator.resolve_pose_request({"pose_request": {"sequence": "wave"}}, file)
+            data = resolve_pose_request({"pose_request": {"sequence": "wave"}}, file)
             self.assertEqual([(s["pose"], s["duration"]) for s in data["pose_request"]["steps"]],
                              [("zero", .4), ("high", 2)])
             poses.save_sequence("long", [{"pose": "zero", "duration": 1}] * 101, file)
@@ -155,13 +157,13 @@ class PoseHoldTests(unittest.TestCase):
                         {"name": "nope"}, {"name": None}, {"name": "zero", "duration": -1},
                         {"name": "zero", "duration": "1"}, "zero"):
                 with self.subTest(bad), self.assertRaises(ValueError):
-                    simulator.resolve_pose_request({"pose_request": bad}, file)
+                    resolve_pose_request({"pose_request": bad}, file)
         self.run_for(.1, **sequence())
         for bad in ({"name": 1}, {"elapsed": -1}, {"duration": None}, {"to": {"lf": {}}},
                     {"kind": "dance"}, {"steps": None}, {"steps": [{}]}, {"count": 1},
                     {"count": 1000}, {"steps": [{"pose": "a", "legs": ZERO, "duration": -1}]}):
             with self.subTest(bad), self.assertRaises(ValueError):
-                simulator.simulate({"pose": {**self.state["pose"], **bad}})
+                simulate({"pose": {**self.state["pose"], **bad}})
 
     def test_sequence_goes_through_every_pose_and_holds_the_last_one(self):
         self.run_for(.1)

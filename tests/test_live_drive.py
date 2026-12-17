@@ -8,13 +8,15 @@ from unittest.mock import patch
 import simulator
 import tests  # noqa: F401, config stances instead of the saved ones
 from robot import config as cfg
+from robot.drive import parameter_specs
 from robot.link_lock import RobotLinkBusy
 from robot.live_drive import LiveDrive
 from robot.motion import initial_state, step_motion
+from robot.preview import simulate
 from robot.servo_driver import ServoDriver, start_pose
 
 DT = cfg.LOOP_INTERVAL
-PARAMETERS = {name: spec["default"] for name, spec in simulator.parameter_specs().items()}
+PARAMETERS = {name: spec["default"] for name, spec in parameter_specs().items()}
 
 
 class FakeSocket:
@@ -51,8 +53,8 @@ class LiveDriveCase(unittest.TestCase):
         self.now = 0.0
         self.lock, self.socket = FakeLock(), FakeSocket()
         self.last_sent = {}
-        self.live = LiveDrive(simulator.simulate, simulator.PARAMETER_SPECS, self.last_sent,
-                              self.lock, lambda: self.socket, lambda: self.now)
+        self.live = LiveDrive(self.last_sent, self.lock, lambda: self.socket,
+                              lambda: self.now)
         quiet = patch("builtins.print")
         quiet.start()
         self.addCleanup(quiet.stop)
@@ -276,12 +278,12 @@ class BodySmoothingTests(unittest.TestCase):
     def test_preview_body_follows_the_stick_like_the_robot(self):
         pose, rolls = (0, 0, 0, 0), []
         for _ in range(15):
-            frame = simulator.simulate({"r1": True, "y": 1, "elapsed": DT, "body_pose": pose})
+            frame = simulate({"r1": True, "y": 1, "elapsed": DT, "body_pose": pose})
             pose = frame["body_pose"]
             rolls.append(frame["body_rotation"][0])
         self.assertTrue(all(0 < a < b < cfg.BODY_TILT_MAX for a, b in zip(rolls, rolls[1:])))
         for _ in range(200):
-            pose = simulator.simulate({"elapsed": DT, "body_pose": pose})["body_pose"]
+            pose = simulate({"elapsed": DT, "body_pose": pose})["body_pose"]
         self.assertEqual(pose, (0, 0, 0, 0))
 
 

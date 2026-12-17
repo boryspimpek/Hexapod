@@ -142,6 +142,11 @@ def stance_legs(stance):
     return change_at(stance, stance, 0.0)[0]
 
 
+def start_legs():
+    """Pozycja startowa w symulatorze, czyli postawa Normal: kąty logiczne {noga: {staw: kąt}}."""
+    return stance_legs(load_stances()["normal"])
+
+
 def change_seconds(start, end):
     """Czas przejścia [s]; ValueError, gdy po drodze noga nie sięga albo serwo ma za mały zakres."""
     previous, fastest = None, 0.0  # [° na całe przejście]

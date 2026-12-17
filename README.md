@@ -443,8 +443,9 @@ joystick deflection scales it down to `MIN_STEP_LENGTH` (20 mm by default).
 - **Servos:** `LEGS` specifies each joint's servo ID, rotation direction
   (`inverted`), allowed angle range (`limits`), and mounting correction (`trim`).
   `robot/servos.py` applies inversion and trim, then clamps the angle to the
-  specified range. Limits should match the mechanical range of the particular
-  servo. `COXA_ZERO` and `TIBIA_OFFSET` correct angles according to the chosen
+  specified range. Limits should match the measured mechanical range of the particular
+  servo; the femurs are narrowed automatically to the range all four legs share with their
+  trims, so a changed trim needs no other edits. `COXA_ZERO` and `TIBIA_OFFSET` correct angles according to the chosen
   convention and the way these joints are mounted.
 - **Controls:** `stick_deadzone` sets the stick dead zone, while
   `CONTROLLER_DEADZONE` sets the movement control dead zone. `HEIGHT_STEP` and
@@ -473,10 +474,13 @@ the requested angle, clipped angle, and limit in the terminal at most once per s
 - `robot/motion.py`: frame calculation and the shared motion step for the robot and simulator.
 - `robot/joystick.py`: functions for opening, reading, and closing the gamepad.
 - `robot/transport.py`: UDP socket and the shared ESP command format.
+- `robot/drive.py`: Drive mode, from the sticks, buttons and slider settings to servo commands.
+- `robot/preview.py`: what the screen shows: leg points, underside, floor and support (both modes).
 - `robot/live_drive.py`: walking the real robot from the simulator (Drive, LIVE).
 - `robot/stances.py`: the stances Low / Normal / High and the change between them leg by leg.
 - `robot/servo_driver.py`: servo sliders, poses and sequences of the simulator (Pose).
-- `simulator.py`: API validation, preview preparation, and the HTTP server.
+- `robot/full_speed.py`: keeps Windows from slowing the simulator down in the background.
+- `simulator.py`: the HTTP server and its API.
 - `simulator/`: HTML and CSS for the preview; `simulator/js/` holds its JavaScript
   modules (`main.js` entry point, `scene.js` 3D view, `topview.js` 2D view,
   `stability.js`, `input.js` pad/keyboard, `hud.js`, `drive.js`, `stances.js`, `servos.js`,

@@ -7,11 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import simulator
 from robot import config as cfg, stances
+from robot.drive import parameter_specs, resolve_pose_request
 from robot.kinematics import forward_kinematics
 from robot.motion import JOINT_NAMES
 from robot.pose_hold import is_busy
+from robot.preview import simulate
 from robot.servo_driver import ServoDriver
 from robot.servos import correct_angle
 from robot.stability import convex_hull, stability_margin
@@ -68,7 +69,7 @@ class StanceFileTests(unittest.TestCase):
         saved = patch.object(stances, "STANCES_FILE", self.file)
         saved.start()
         self.addCleanup(saved.stop)
-        specs = simulator.parameter_specs()
+        specs = parameter_specs()
         self.assertEqual({key: specs[key]["default"] for key in stances.KEYS}, HIGH)
         driver = ServoDriver()
         driver.load_start_pose()
@@ -131,8 +132,8 @@ class PreviewTests(unittest.TestCase):
         for _ in range(round(seconds / DT)):
             request = {**self.state, **self.sliders, **data, **once}
             if "stance" in once.get("pose_request", {}):
-                request = simulator.resolve_pose_request(request)
-            self.frame, once = simulator.simulate(request), {}
+                request = resolve_pose_request(request)
+            self.frame, once = simulate(request), {}
             self.sliders.update(self.frame["stance"] or {})
             self.state = json.loads(json.dumps({key: self.frame[key] for key in STATE}))
             self.frames.append(self.frame)
@@ -261,14 +262,14 @@ class PreviewTests(unittest.TestCase):
         self.sliders = {"x_offset_front": 0.0, "y_offset_front": 0.0, "z_height": -40.0}
         for bad in ({"stance": "low"}, {"stance": "top"}, {"stance": None}):
             with self.subTest(bad), self.assertRaises(ValueError):
-                simulator.resolve_pose_request({**self.sliders, "pose_request": bad})
+                resolve_pose_request({**self.sliders, "pose_request": bad})
 
     def test_bad_state_is_refused(self):
         self.run_for(1, stance="low")
         for bad in ({"stance": None}, {"stance": {}}, {"stance": {"from": LOW}}, {"kind": "pose"},
                     {"stance": {"from": LOW, "to": {**LOW, "z_height": None}}}, {"stance": 5}):
             with self.subTest(bad), self.assertRaises(ValueError):
-                simulator.simulate({"pose": {**self.state["pose"], **bad}})
+                simulate({"pose": {**self.state["pose"], **bad}})
 
 
 class LiveTests(LiveDriveCase):

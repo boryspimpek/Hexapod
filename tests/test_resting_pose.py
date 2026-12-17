@@ -1,9 +1,9 @@
 """Body tilt of a rigid robot resting on flat ground (Servos mode)."""
 import unittest
 
-import simulator
 from robot import config as cfg
 from robot.body import pose_point
+from robot.preview import joint_points, manual_frame, simulate, underside
 from robot.servo_driver import ServoDriver
 from robot.stability import resting_pose
 
@@ -82,7 +82,7 @@ class BodySupportTests(unittest.TestCase):
         current = dict(driver.target)
         for joint, command in commands.items():
             current[cfg.LEGS["lf"][joint][cfg.SERVO_ID]] = command
-        return simulator.manual_frame({"current": current, "target": current, "sending": False})
+        return manual_frame({"current": current, "target": current, "sending": False})
 
     def test_lying_body_stays_level_when_a_leg_is_raised(self):
         for commands in ({}, {"tibia": 0}, {"femur": 180}):
@@ -101,10 +101,10 @@ class BodySupportTests(unittest.TestCase):
         self.assertEqual(sorted(frame["support"]["feet"]), ["lf", "lr", "rf", "rr"])
 
     def test_height_is_the_distance_from_the_coxa_axes_to_the_floor(self):
-        support = simulator.simulate({"z_height": -50})["support"]
+        support = simulate({"z_height": -50})["support"]
         self.assertAlmostEqual(support["com"][2] - support["com_ground"][2], 50)
         # Angles that put the ends of the tibiae 50 mm below the axes: the rubber is lower.
-        foot = simulator.joint_points("lf", (90, 124.4, 95.38))[3]
+        foot = joint_points("lf", (90, 124.4, 95.38))[3]
         self.assertAlmostEqual(foot[2], -50 - cfg.FOOT_HEIGHT, delta=.05)
 
     def test_standing_robot_does_not_touch_with_the_body(self):
@@ -120,7 +120,7 @@ class DriveBodySupportTests(unittest.TestCase):
     def walk(self, frames, **data):
         state, history = {}, []
         for _ in range(frames):
-            frame = simulator.simulate({**state, **data})
+            frame = simulate({**state, **data})
             state = {key: frame[key] for key in
                      ("phase", "ramp", "direction", "turn", "stride", "turn_stride", "reverse",
                       "gait", "requested_gait", "odometry", "body_pose", "contacts")}
@@ -130,7 +130,7 @@ class DriveBodySupportTests(unittest.TestCase):
     def test_lowered_body_stops_at_its_underside(self):
         for height in (-60, -30, -20, 0, 40):
             with self.subTest(height=height):
-                frame = simulator.simulate({"z_height": height})
+                frame = simulate({"z_height": height})
                 self.assertAlmostEqual(frame["ground"], min(height, self.BOTTOM))
                 self.assertEqual(frame["z_height"], height)
                 self.assertAlmostEqual(frame["body_rotation"][0], 0)
@@ -143,13 +143,13 @@ class DriveBodySupportTests(unittest.TestCase):
         for data in ({"z_height": 0}, {"z_height": -20}, {"r1": True, "x": 1},
                      {"r1": True, "x": -1, "y": .6, "z_height": -35}):
             with self.subTest(data):
-                drive = simulator.simulate(data)
+                drive = simulate(data)
                 commands = {}
                 for leg, joints in cfg.LEGS.items():
                     for joint, (sid, inverted, _, trim) in joints.items():
                         angle = drive["legs"][leg]["geometric_angles"][joint]
                         commands[sid] = (180 - angle if inverted else angle) + trim
-                pose = simulator.manual_frame({"current": commands, "target": commands,
+                pose = manual_frame({"current": commands, "target": commands,
                                                "sending": False})
                 self.assertTrue(drive["support"]["body"])
                 for a, b in zip(drive["body_rotation"], pose["body_rotation"]):
@@ -163,14 +163,14 @@ class DriveBodySupportTests(unittest.TestCase):
             for roll in (0, .5, -1):
                 previous, contacts = None, None
                 for step in range(101):
-                    frame = simulator.simulate({"r1": True, "x": step / 100, "y": roll,
+                    frame = simulate({"r1": True, "x": step / 100, "y": roll,
                                                 "z_height": height, "contacts": contacts})
                     contacts = frame["contacts"]
                     tilt = frame["body_rotation"][:2]
                     angles = {name: list(leg["geometric_angles"].values())
                               for name, leg in frame["legs"].items()}
                     bottom = [pose_point(p, frame["body_offset"], *tilt)[2]
-                              for p in simulator.underside(angles).values()]
+                              for p in underside(angles).values()]
                     feet = [leg["points"][3][2] for leg in frame["legs"].values()]
                     self.assertGreaterEqual(min(bottom + feet), frame["ground"] - 1e-6)
                     now = (*tilt, frame["ground"])
@@ -180,7 +180,7 @@ class DriveBodySupportTests(unittest.TestCase):
                     previous = now
 
     def test_tilted_robot_touches_with_a_coxa_first(self):
-        frame = simulator.simulate({"r1": True, "x": 1, "z_height": -35})
+        frame = simulate({"r1": True, "x": 1, "z_height": -35})
         self.assertIn("coxa_rf", frame["support"]["body"])
         self.assertFalse({"body_fr", "body_rr"} & set(frame["support"]["body"]))
 
@@ -198,7 +198,7 @@ class DriveBodySupportTests(unittest.TestCase):
 
     def test_standing_up_again_walks_on(self):
         state = self.walk(20, z_height=0)[-1]
-        frame = simulator.simulate({"z_height": -50, "odometry": state["odometry"],
+        frame = simulate({"z_height": -50, "odometry": state["odometry"],
                                     "contacts": state["contacts"]})
         self.assertEqual(frame["odometry"]["position"], [0, 0])
         self.assertEqual(sorted(frame["contacts"]), ["lf", "lr", "rf", "rr"])

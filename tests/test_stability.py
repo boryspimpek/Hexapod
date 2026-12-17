@@ -1,9 +1,9 @@
 """Support polygon, contact detection and CoM stability margin."""
 import unittest
 
+from robot.preview import simulate
 from robot.stability import (convex_hull, stability_margin, stability_metric,
                              support_feet, support_state)
-from simulator import simulate
 
 SQUARE = [(0, 0), (100, 0), (100, 100), (0, 100)]
 

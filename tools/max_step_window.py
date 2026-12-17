@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from robot import config as cfg
-from simulator import parameter_specs
+from robot.drive import parameter_specs
 from tools.max_step import DIRECTIONS, max_step, safe_steps
 
 SLIDERS = ("x_offset_front", "y_offset_front", "z_height", "step_height")

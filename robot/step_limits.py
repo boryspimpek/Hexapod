@@ -12,7 +12,7 @@ import threading
 from concurrent.futures import ProcessPoolExecutor
 
 from . import config as cfg
-from .live_drive import keep_full_speed
+from .full_speed import keep_full_speed
 from .motion import REACH_ANGLES, REACH_TURNS, longest_step, reach_stance
 
 
