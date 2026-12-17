@@ -1,14 +1,14 @@
 // Pad (Gamepad API) and keyboard input, mapped like PS4Controller and main.py.
 
 const keys = new Set();
-const KEY_CODES = ["KeyX", "KeyQ", "KeyE", "KeyT", "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown",
+const KEY_CODES = ["KeyX", "KeyQ", "KeyE", "KeyT", "KeyZ", "KeyC", "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown",
                    "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"];
 // A focused form control keeps its keys. A slider needs only the arrows (fine
 // adjustment), so the letters and Shift still drive the robot right after a drag.
 export const keyTakenByControl = e => e.target.matches('input[type="range"]')
   ? e.code.startsWith("Arrow") : e.target.matches("input,button,select");
 addEventListener("keydown", e => {
-  if (KEY_CODES.includes(e.code) && !keyTakenByControl(e)) {
+  if (KEY_CODES.includes(e.code) && !keyTakenByControl(e) && !e.ctrlKey && !e.metaKey) {  // Ctrl+C copies
     keys.add(e.code); e.preventDefault();
   }
 });
@@ -44,10 +44,18 @@ export function controls() {
        Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"))};
 }
 
-// Button names as shown on the pad and their keys.
+// D-pad left / right or Z / C: -1 = the next lower stance, 1 = the next higher one (stances.js).
+export function stanceStep() {
+  if (document.hidden) return 0;
+  const pad = connectedPad();
+  return pad ? Number(!!pad.buttons[15]?.pressed) - Number(!!pad.buttons[14]?.pressed)
+             : Number(keys.has("KeyC")) - Number(keys.has("KeyZ"));
+}
+
+// Button names as shown on the pad and their keys; prev / next are the D-pad left / right.
 export const BUTTON_TEXT = {
-  pad: {r1: "R1", square: "□", cross: "✕", circle: "○", triangle: "△", up: "↑", down: "↓"},
-  keyboard: {r1: "Shift", square: "E", cross: "X", circle: "Q", triangle: "T", up: "↑", down: "↓"}};
+  pad: {r1: "R1", square: "□", cross: "✕", circle: "○", triangle: "△", up: "↑", down: "↓", prev: "←", next: "→"},
+  keyboard: {r1: "Shift", square: "E", cross: "X", circle: "Q", triangle: "T", up: "↑", down: "↓", prev: "Z", next: "C"}};
 // The four buttons with an action chosen in the Controls panel (pad-buttons.js).
 const FACE_INDEX = {cross: 0, circle: 1, square: 2, triangle: 3};  // standard gamepad mapping
 export function faceButtons() {
@@ -60,7 +68,8 @@ export function faceButtons() {
 // Everything the HUD shows: the input source, the mapped controls and the buttons.
 export function inputSnapshot() {
   const pad = connectedPad();
-  const input = controls();
+  const input = controls(), step = stanceStep();
   return {source: pad ? "pad" : "keyboard", name: pad?.id ?? "", controls: input,
-          buttons: {r1: input.r1, ...faceButtons(), up: input.dpad > 0, down: input.dpad < 0}};
+          buttons: {r1: input.r1, ...faceButtons(), up: input.dpad > 0, down: input.dpad < 0,
+                    prev: step < 0, next: step > 0}};
 }

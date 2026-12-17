@@ -15,9 +15,10 @@ import traceback
 
 from . import config as cfg
 from .link_lock import RobotLinkBusy, acquire_robot_link
+from .motion import smoothstep
 from .odometry import read_odometry
 from .pose_hold import is_busy, is_stopped
-from .servo_driver import move_toward, smoothstep, start_pose
+from .servo_driver import move_toward, start_pose
 from .transport import open_socket, send_servos
 
 NEUTRAL = {"x": 0.0, "y": 0.0, "right_x": 0.0, "right_y": 0.0, "r1": False}
@@ -265,7 +266,9 @@ class LiveDrive:
                 continue
             if not starting:
                 self.pose_change = {}
-            self.settings = settings
+            # Zmiana postawy ustawia suwaki: od jej początku obowiązuje nowa postawa.
+            self.settings = {**settings, **(frame["stance"] or {})}
+            self.wanted.update(frame["stance"] or {})
             if not self.blocked:
                 self.error = problem
             return frame

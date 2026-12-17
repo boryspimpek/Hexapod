@@ -84,7 +84,7 @@ export function updatePadPanel() {
     const reach = STICK_TRAVEL / Math.max(1, Math.hypot(x, y));  // keyboard diagonals
     stick.style.transform = `translate(${x * reach}px, ${-y * reach}px)`;
   }
-  const pressed = {...input.buttons, dpad: input.buttons.up || input.buttons.down,
+  const pressed = {...input.buttons, dpad: ["up", "down", "prev", "next"].some(key => input.buttons[key]),
                    left: deflection.left.some(Boolean), right: Boolean(c.right_x || (c.r1 && c.right_y))};
   const stopping = stopButtons();
   const mark = (element, name) => {

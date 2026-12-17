@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 
+import tests  # noqa: F401, config stances instead of the saved ones
 from robot import config as cfg
 from robot.gait import gait_settings
 from robot.motion import initial_state, step_motion
@@ -92,7 +93,9 @@ class GaitParameterTests(unittest.TestCase):
             self.assertEqual(cfg.p_start, starts)
 
     def test_height_default_and_swing(self):
-        with patch.object(cfg, "z_height", -65):
+        normal = {**cfg.STANCES["normal"], "z_height": -65}
+        with (patch.object(cfg, "z_height", -65),
+              patch.object(cfg, "STANCES", {**cfg.STANCES, "normal": normal})):
             self.assertEqual(parameter_specs()["z_height"]["default"], -65)
             self.assertEqual(simulate({})["ground"], -65)
             _, frame = step_motion(initial_state(), 0, 0, .02)

@@ -1,0 +1,17 @@
+{
+  "low": {
+    "x_offset_front": 135.0,
+    "y_offset_front": 5.0,
+    "z_height": -50.0
+  },
+  "normal": {
+    "x_offset_front": 100.0,
+    "y_offset_front": 100.0,
+    "z_height": -50.0
+  },
+  "high": {
+    "x_offset_front": 20.0,
+    "y_offset_front": 135.0,
+    "z_height": -100.0
+  }
+}

@@ -9,13 +9,13 @@ import {followSequence} from "./library.js";
 import {resetFollow} from "./scene.js";
 import {clearTopView} from "./topview.js";
 import {resetMarginChart} from "./stability.js";
+import {STANCE, loadStances, showStance, stanceChanged, stepStanceButtons} from "./stances.js";
 import {onRobotSwitch, showRobotLink} from "./robot-link.js";
 import {hideAlert, showAlert} from "./ui.js";
 
 const TIMESTEP = .02;  // s, fixed robot timestep of one walkTick
 export const parameters = {};
 const parameterRows = {};  // name -> {spec, input, output}
-let stanceSeconds = 1;  // Start pose transition, replaced by the value from robot/config.py
 const gaitSelect = $("gait-select");
 const PARAMETER_LABELS = {  // name -> [label, what the tooltip adds to the name in robot/config.py]
   trot_gait_speed: ["Trot rate", "gait cycles per second"],
@@ -38,9 +38,6 @@ export async function loadParameters() {
     app.walk.requested_gait = gaitSelect.value;
     gaitSelect.blur();  // the arrow keys drive the robot again
   });
-  const driveResponse = await fetch("/api/drive", {signal: AbortSignal.timeout(3000)});
-  if (!driveResponse.ok) throw new Error(`HTTP ${driveResponse.status}`);
-  stanceSeconds = (await driveResponse.json()).transition;
   const response = await fetch("/api/parameters", {signal: AbortSignal.timeout(3000)});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const specs = await response.json();
@@ -71,14 +68,9 @@ export async function loadParameters() {
     });
     setParameter(name, spec.default);
     row.append(label, input, output);
-    $("gait-parameters").appendChild(row);
+    $(STANCE.includes(name) ? "stance-parameters" : "gait-parameters").appendChild(row);
   }
-  $("walk-start-pose").addEventListener("click", event => {
-    moveToStartPose();
-    poseChange = {leave_pose: true};
-    event.currentTarget.blur();  // the keyboard drives the robot again
-  });
-  // The other half of the sliders: everything that Start pose leaves alone.
+  await loadStances(parameters, change => { poseChange = change; });
   $("walk-reset-gait").addEventListener("click", event => {
     for (const [name, {spec}] of Object.entries(parameterRows))
       if (!STANCE.includes(name)) setParameter(name, spec.default);
@@ -87,7 +79,6 @@ export async function loadParameters() {
 }
 
 function changeParameter(name, value) {
-  if (stanceMove) delete stanceMove.from[name];  // a manual change wins over Start pose
   if (STANCE.includes(name)) poseChange = {leave_pose: true};
   setParameter(name, value);
 }
@@ -96,32 +87,13 @@ function setParameter(name, value) {
   parameters[name] = value;
   input.value = value;
   output.textContent = `${Number(input.value)} ${spec.unit}`;  // rounded to the slider step
+  if (STANCE.includes(name)) stanceChanged();
 }
 
-// Start pose: the sliders move smoothly to the height and foot offsets from robot/config.py
-// (and the robot with them), the same stance as Start pose in Pose mode; gait, speeds and
-// step sizes stay as set.
-const STANCE = ["z_height", "x_offset_front", "y_offset_front"];
-let stanceMove = null;  // {from: {name: value}, started [ms]} while moving
-function moveToStartPose() {
-  stanceMove = {from: Object.fromEntries(STANCE.map(name => [name, parameters[name]])),
-                started: performance.now()};
-}
-function stepStance() {
-  if (!stanceMove) return;
-  const elapsed = (performance.now() - stanceMove.started) / 1000;
-  const t = stanceSeconds > 0 ? Math.min(1, elapsed / stanceSeconds) : 1;
-  const s = t * t * (3 - 2 * t);
-  for (const [name, from] of Object.entries(stanceMove.from)) {
-    const end = parameterRows[name].spec.default;
-    setParameter(name, t === 1 ? end : from + (end - from) * s);
-  }
-  if (t === 1) stanceMove = null;
-}
-
-// Saved poses and sequences from the pad buttons: the server moves the robot and holds the
-// (last) pose (robot/pose_hold.py). Then a stick or a change of the stance gives it back to
-// walking. The latest wish goes with the next step: pose_request, leave_pose or stop_pose.
+// Saved poses and sequences from the pad buttons, and changes of the stance: the server moves
+// the robot and holds the (last) pose (robot/pose_hold.py). Then a stick or a change of the
+// stance gives it back to walking; after a change of the stance it walks at once. The latest
+// wish goes with the next step: pose_request, leave_pose or stop_pose.
 let poseChange = {};
 onDriveMotion(change => { poseChange = change; });
 $("motion-stop").addEventListener("click", event => {
@@ -206,7 +178,7 @@ addEventListener("pagehide", () => {
 
 // One walking step (fixed 20 ms robot timestep); returns the frame to draw, or null.
 export async function walkTick() {
-  stepStance();
+  stepStanceButtons();
   const requestVersion = app.resetVersion;
   const requestedGait = app.walk.requested_gait;
   const height = parameters.z_height;
@@ -249,6 +221,10 @@ export async function walkTick() {
               body_pose: frame.body_pose, contacts: frame.contacts, pose: frame.pose,
               previous_dpad: frame.previous_dpad};
   showPose(frame.pose);
+  if (frame.stance) {  // a change of the stance is on the way: the sliders already show the new one
+    for (const name of STANCE) setParameter(name, frame.stance[name]);
+    showStance(frame.pose.name);
+  }
   gaitSelect.value = app.walk.requested_gait;
   // Keep the slider and its label in sync with D-pad/keyboard height changes,
   // unless the slider itself has been moved since the request.

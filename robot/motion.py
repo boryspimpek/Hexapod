@@ -114,6 +114,12 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
             "gait": gait, "reverse": reverse, "sample_phase": phase}
 
 
+def smoothstep(t):
+    """0..1 -> 0..1 z zerową prędkością na początku i końcu."""
+    t = min(1.0, max(0.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
 def smooth_toward(current, target, elapsed, time_constant):
     """Wygładź zmianę wartości z filtrem wykładniczym."""
     if elapsed <= 0.0 or time_constant <= 0.0:

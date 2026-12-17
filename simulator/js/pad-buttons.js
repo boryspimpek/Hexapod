@@ -9,6 +9,7 @@ import {$, app, loadStored, store} from "./app.js";
 import {BUTTON_TEXT, faceButtons} from "./input.js";
 import {makeButton, onLibraryChange, playPose, playSequence, playStart,
         stopPlaying, transition} from "./library.js";
+import {stanceLabel} from "./stances.js";
 import {lockMotion, showAlert} from "./ui.js";
 
 // Values: "" = nothing, "gait" = next gait, "pose:<name>", "sequence:<name>".
@@ -50,7 +51,8 @@ function play(motion) {
 const stop = () => app.mode === "walk" ? moveInDrive({stop_pose: true}) : stopPlaying();
 // After a stop; in Drive the server turns any change into the way back to the start pose.
 const backToStart = () => app.mode === "walk" ? moveInDrive({leave_pose: true}) : playStart();
-const goingToStart = () => Boolean(current?.startsWith("start:"));
+// The way back to the start pose and a change of the stance: any of the buttons stops them.
+const noButton = () => /^(start|stance):/.test(current ?? "");
 
 function optionGroup(label, kind, assigned) {
   const group = document.createElement("optgroup");
@@ -109,15 +111,15 @@ export function showMotion(action, moving, stopped = false) {
   render();
 }
 // The buttons that stop the robot now.
-// The way back to the start pose belongs to no button, so any of them stops it.
 export const stopButtons = () => !app.locked ? []
-  : goingToStart() ? BUTTONS : BUTTONS.filter(button => actions[button] === current);
+  : noButton() ? BUTTONS : BUTTONS.filter(button => actions[button] === current);
 // HUD text while the controls are locked or after a stop, otherwise "".
 export function lockHint(source) {
   if (app.stopped) return `Stopped · ${app.mode === "walk" ? "any button or stick"
     : `any of ${BUTTONS.map(b => BUTTON_TEXT[source][b]).join(" ")}`} goes back to the start pose first`;
   if (!app.locked) return "";
-  if (goingToStart()) return `Going to the start pose, controls are locked · stop: any of ${
+  if (noButton()) return `${current.startsWith("start:") ? "Going to the start pose"
+    : `Changing the stance to ${stanceLabel(current.slice("stance:".length))}`}, controls are locked · stop: any of ${
     BUTTONS.map(b => BUTTON_TEXT[source][b]).join(" ")} or the Stop button`;
   const [button] = stopButtons();
   return `Playing ${current?.replace(/^\w+:/, "") || "a pose"}, controls are locked · stop: ${

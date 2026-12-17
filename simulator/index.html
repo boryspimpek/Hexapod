@@ -41,6 +41,8 @@
       <div class="callout" data-callout="dpad" data-drive>
         <span class="callout-name">D-pad up / down</span><span class="callout-keys"><kbd>↑</kbd><kbd>↓</kbd></span>
         <p><b>Body height</b> <small>one step per press</small></p>
+        <span class="callout-name">D-pad left / right</span><span class="callout-keys"><kbd>Z</kbd><kbd>C</kbd></span>
+        <p><b>Stance</b> <small>Low, Normal, High</small></p>
       </div>
       <div class="callout" data-callout="left" data-drive>
         <span class="callout-name">Left stick</span><span class="callout-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
@@ -64,8 +66,8 @@
   <footer>
     <p id="pad-panel-status" role="status"></p>
     <ul>
-      <li><b>Play</b> The robot stops walking, plays the pose or sequence and holds the last pose. Then a stick, the D-pad or a stance slider takes over. A pose takes the Transition time from Quick poses.</li>
-      <li><b>Stop</b> On the way all other controls are locked. Press the same button again to stop the robot.</li>
+      <li><b>Play</b> The robot stops walking, plays the pose or sequence and holds the last pose. Then a stick, the D-pad or the Stance card takes over. A pose takes the Transition time from Quick poses.</li>
+      <li><b>Stop</b> On the way all other controls are locked. Press the same button again to stop the robot, or any of □ ✕ ○ △ while the stance changes.</li>
       <li><b>After a stop</b> The next press only goes back to the start pose, the one after it works as usual.</li>
     </ul>
   </footer>
@@ -148,6 +150,7 @@
         <li><kbd data-key="square">□</kbd> <span data-action="square"></span></li>
         <li><kbd data-key="up">↑</kbd><kbd data-key="down">↓</kbd> height</li>
         <li><kbd data-key="cross">✕</kbd> <span data-action="cross"></span></li>
+        <li><kbd data-key="prev">←</kbd><kbd data-key="next">→</kbd> stance</li>
         <li><kbd data-key="triangle">△</kbd> <span data-action="triangle"></span></li>
         <li><kbd data-key="circle">○</kbd> <span data-action="circle"></span></li>
       </ul>
@@ -175,15 +178,21 @@
 <!-- Right: settings of the current mode. -->
 <aside id="settings" class="side-panel" aria-label="Settings">
   <div class="panel-scroll">
-    <details class="card walk-only" id="card-gait" open>
-      <summary>Gait parameters</summary>
+    <details class="card walk-only" id="card-stance" open>
+      <summary>Stance <span class="unit">D-pad ← →</span></summary>
       <div class="card-body" data-moves-robot>
-        <div class="pose-row">
-          <button id="walk-start-pose" class="button" type="button" title="Height and foot offsets back to robot/config.py; gait, speeds and step sizes stay">Start pose</button>
-          <button id="walk-reset-gait" class="button" type="button" title="Gait speeds, step length and step height back to robot/config.py; selected gait, height and foot offsets stay">Reset gait</button>
-        </div>
+        <div id="stance-presets" class="segmented" role="group" aria-label="Stance"></div>
+        <div id="stance-parameters"></div>
+        <button id="stance-save" class="button wide" type="button" title="Height and foot offsets from the sliders become this stance (stances.json)">Save</button>
+      </div>
+    </details>
+
+    <details class="card walk-only" id="card-gait" open>
+      <summary>Gait</summary>
+      <div class="card-body" data-moves-robot>
         <div class="field"><label for="gait-select">Gait</label><select id="gait-select" aria-label="Gait"></select></div>
         <div id="gait-parameters"></div>
+        <button id="walk-reset-gait" class="button wide" type="button" title="Gait speeds, step length and step height back to robot/config.py; the selected gait and the stance stay">Reset gait</button>
       </div>
     </details>
 

@@ -56,6 +56,19 @@ REST_HEIGHT = 0.0  # wysokość spoczynkowa [mm]
 
 POSE_TRANSITION_SECONDS = 1.0  # czas płynnego przejścia po REST/WALK [s]
 
+# Postawy przełączane w symulatorze (D-pad w lewo / w prawo), od najniższej. Zapisane
+# przyciskiem "Save to ..." są w stances.json i mają pierwszeństwo.
+STANCES = {
+    "low": {"x_offset_front": 115, "y_offset_front": 115, "z_height": -50},
+    "normal": {"x_offset_front": x_offset_front, "y_offset_front": y_offset_front,
+               "z_height": z_height},
+    "high": {"x_offset_front": 80, "y_offset_front": 80, "z_height": -100},
+}
+STANCE_CHANGE_SECONDS = 4.0  # zmiana postawy noga po nodze [s]
+STANCE_CHANGE_LIFT = 30.0  # uniesienie stopy przy tej zmianie [mm]
+STANCE_CHANGE_MARGIN = 15.0  # tyle CoM jest w głąb trójkąta trzech nóg [mm]; więcej (do 25), gdy robot się chwieje
+STANCE_CHANGE_SERVO_SPEED = 200.0  # gdy serwo musiałoby być szybsze [°/s], zmiana trwa dłużej
+
 # Symulator: stabilność statyczna (CoM = środek geometryczny korpusu).
 CONTACT_TOLERANCE = 2.0  # stopa uznana za podparcie, gdy jest najwyżej tyle nad podłożem [mm]
 STABILITY_WARNING_MARGIN = 10.0  # margines CoM od krawędzi poniżej którego ostrzegamy [mm]

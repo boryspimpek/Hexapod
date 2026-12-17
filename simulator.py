@@ -10,6 +10,7 @@ Parametry chodu można zmieniać na żywo w panelu symulatora.
 Model pokazuje kinematykę bez fizyki i kolizji."""
 
 import argparse
+import itertools
 import json
 import math
 import sys
@@ -23,15 +24,17 @@ from robot.kinematics import forward_kinematics
 from robot.motion import (smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES,
                           REACH_TURNS)
 from robot.body import body_center, pose_point
-from robot.odometry import BODY_CORNERS, read_odometry, advance_odometry
+from robot.odometry import BODY_CORNERS, read_odometry, advance_odometry, move_body
 from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
 from robot.live_drive import LiveDrive, keep_full_speed
-from robot.pose_hold import MAX_STEPS, advance_hold, is_busy, is_stopped, read_hold
+from robot.pose_hold import (MAX_STEPS, advance_hold, body_shift, is_busy, is_stopped, read_hold,
+                             stance_target)
 from robot.servo_driver import (ServoDriver, command_feet, command_to_geometric, servo_specs,
                                 start_legs)
 from robot.servos import correct_angle
+from robot import stances as stance_library
 from robot import poses as pose_library
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
@@ -53,8 +56,20 @@ PARAMETER_SPECS = {
 
 
 def parameter_specs():
-    return {name: {**spec, "default": getattr(cfg, name)}
+    """Zakresy suwaków; strona otwiera się z postawą Normal."""
+    defaults = stance_library.load_stances()["normal"]
+    return {name: {**spec, "default": defaults.get(name, getattr(cfg, name))}
             for name, spec in PARAMETER_SPECS.items()}
+
+
+def read_parameters(data):
+    """Ustawienia suwaków z żądania (brakujące z configu), sprawdzone z zakresami."""
+    parameters = {name: float(data.get(name, getattr(cfg, name))) for name in PARAMETER_SPECS}
+    for name, value in parameters.items():
+        spec = PARAMETER_SPECS[name]
+        if not math.isfinite(value) or not spec["min"] <= value <= spec["max"]:
+            raise ValueError(f"{name}: wymagany zakres {spec['min']}–{spec['max']}")
+    return parameters
 
 
 def body_size():
@@ -159,13 +174,25 @@ def follow_body_pose(previous, requested, elapsed):
 def resolve_pose_request(data, poses_file=None):
     """Przycisk pada -> kroki z kątami z biblioteki.
 
-    {"name", "duration"}: jedna pozycja; {"sequence"}: zapisana sekwencja z jej czasami.
+    {"name", "duration"}: jedna pozycja; {"sequence"}: zapisana sekwencja z jej czasami;
+    {"stance"}: zmiana postawy, ValueError, gdy robot nie może jej zrobić.
     """
     request = data.get("pose_request")
     if request is None:
         return data
     if not isinstance(request, dict):
-        raise ValueError("pose_request: oczekiwano obiektu {name, duration} albo {sequence}")
+        raise ValueError("pose_request: oczekiwano obiektu {name, duration}, {sequence} albo {stance}")
+    if "stance" in request:
+        name, stances = request["stance"], stance_library.load_stances()
+        if not isinstance(name, str) or name not in stances:
+            raise ValueError(f"Brak postawy {name!r}")
+        if data.get("pose") is None:  # z trzymanej pozycji nie ma kroków
+            stance_library.change_seconds(stance_library.check_stance(read_parameters(data)),
+                                          stances[name])
+        return {**data, "pose_request": {
+            "kind": "stance", "name": name, "stance": stances[name],
+            "steps": [{"pose": name, "legs": stance_library.stance_legs(stances[name]),
+                       "duration": cfg.POSE_TRANSITION_SECONDS}]}}
     if "sequence" in request:
         kind, name = "sequence", request["sequence"]
         sequences = pose_library.load_sequences(poses_file)
@@ -200,17 +227,13 @@ def simulate(data):
     # A saved pose or sequence in Drive (pad buttons): locks the controls until it gets there.
     # When it was stopped on the way, anything pressed next only brings back the start pose.
     hold, pose_request = read_hold(data.get("pose")), data.get("pose_request")
+    data = {**data, **(stance_target(hold) or {})}  # a change of stance in progress
     locked = is_busy(hold) or is_stopped(hold)
     pressed = gait_button and not previous_gait_button
     if pressed and not locked:
         requested_gait = next_gait(requested_gait)
     odometry = read_odometry(data.get("odometry"))
-    parameters = {name: float(data.get(name, getattr(cfg, name)))
-                  for name in PARAMETER_SPECS}
-    for name, value in parameters.items():
-        spec = PARAMETER_SPECS[name]
-        if not math.isfinite(value) or not spec["min"] <= value <= spec["max"]:
-            raise ValueError(f"{name}: wymagany zakres {spec['min']}–{spec['max']}")
+    parameters = read_parameters(data)
     # The simulator exposes front offsets only; mirror them to the rear pair
     # unless an API caller explicitly supplies a rear offset.
     derived_rear_offsets = {}
@@ -290,12 +313,21 @@ def simulate(data):
         parameters["z_height"] = motion_parameters["z_height"] = original_height
         body_pose = body_pose if previous_pose is None else previous_pose
         state, frame = moved(body_pose)
+    # A change of stance steps from standing straight: it also waits for the body (R1).
+    changing = hold["stance"] if hold else (pose_request or {}).get("stance")
+    standing = state["ramp"] == 0 and not (changing and max(map(abs, body_pose)) > 0.5)
+    previous_shift = body_shift(hold)
     hold, held_angles = advance_hold(
         hold, {name: dict(zip(JOINT_NAMES, leg["raw_angles"])) for name, leg in frame["legs"].items()},
-        values["elapsed"], request=pose_request, sticks=deflected,
+        values["elapsed"], stance=stance_library.check_stance(parameters), request=pose_request,
+        sticks=deflected,
         leave=data.get("leave_pose") is True or (pressed and is_stopped(hold)), stop=data.get("stop_pose") is True,
-        standing=state["ramp"] == 0)
-    frame["pose"] = hold
+        standing=standing)
+    frame["pose"], frame["stance"] = hold, stance_target(hold)
+    if held_angles and frame["stance"]:
+        frame["body_offset"] = (*body_shift(hold), 0.0)  # the body moves over standing feet
+    elif is_stopped(hold) and any(previous_shift):
+        odometry = move_body(odometry, previous_shift)  # ... and stays where it was stopped
     for name, angles in (held_angles or {}).items():
         frame["legs"][name]["raw_angles"] = tuple(angles[joint] for joint in JOINT_NAMES)
         for joint in JOINT_NAMES:
@@ -534,9 +566,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, json.dumps({"names": list(cfg.GAITS),
                                          "default": cfg.DEFAULT_GAIT}).encode(), "application/json")
             return
-        if self.path == "/api/drive":
-            self.respond(200, json.dumps({"transition": cfg.POSE_TRANSITION_SECONDS}).encode(),
-                         "application/json")
+        if self.path == "/api/stances":
+            self.respond(200, json.dumps(stance_library.load_stances()).encode(), "application/json")
             return
         if self.path == "/api/parameters":
             self.respond(200, json.dumps(parameter_specs()).encode(), "application/json")
@@ -557,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, asset[0].read_bytes(), asset[1])
 
     def do_POST(self):
-        if self.path != "/api/frame" and not self.path.startswith(("/api/servos/", "/api/drive/")):
+        if (self.path not in ("/api/frame", "/api/stances")
+                and not self.path.startswith(("/api/servos/", "/api/drive/"))):
             self.send_error(404)
             return
         try:
@@ -568,6 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Oczekiwano obiektu JSON")
             frame = (simulate(resolve_pose_request(data)) if self.path == "/api/frame"
+                     else save_stance(data) if self.path == "/api/stances"
                      else drive_request(self.path, data) if self.path.startswith("/api/drive/")
                      else servo_request(self.path, data))
             self.respond(200, json.dumps(frame).encode(), "application/json")
@@ -597,22 +630,29 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 64  # the page asks for all its files at once; with 5 some were refused
 
 
-def prepare_step_limits():
-    """Longest steps of the start stance, so the first move in a direction does not wait.
+def save_stance(data):
+    """Suwaki z przeglądarki jako postawa "name"; zwraca wszystkie postawy."""
+    read_parameters(data)  # zakresy suwaków
+    stances = stance_library.save_stance(data.get("name"), data)
+    threading.Thread(target=prepare_step_limits, args=([stances[data["name"]]],), daemon=True).start()
+    return stances
 
-    Walking straight first, then with a turn.
+
+def prepare_step_limits(stances):
+    """Longest steps in these stances, so the first move in a direction does not wait.
+
+    Walking straight first, then with a turn (about 15 s for each stance).
     """
     turns = [0]
     for turn in range(REACH_TURNS, math.ceil(cfg.turn_step_angle) + REACH_TURNS, REACH_TURNS):
         turns += [turn, -turn]
-    for turn in turns:
+    for turn, stance in itertools.product(turns, stances):
+        x, y, z = stance["x_offset_front"], stance["y_offset_front"], stance["z_height"]
         for gait, settings in cfg.GAITS.items():
             for reverse in (False, True) if settings.get("mirror_backward") else (False,):
                 for angle in range(0, 360, REACH_ANGLES):
                     direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-                    step_limit(direction, turn, gait, reverse, cfg.step_height, cfg.z_height,
-                               cfg.x_offset_front, cfg.y_offset_front,
-                               -cfg.x_offset_front, cfg.y_offset_front)
+                    step_limit(direction, turn, gait, reverse, cfg.step_height, z, x, y, -x, y)
 
 
 if __name__ == "__main__":
@@ -627,7 +667,9 @@ if __name__ == "__main__":
     for loop in loops:
         loop.start()
     sys.setswitchinterval(0.0005)  # the calculation below must not hold up the page and the robot
-    threading.Thread(target=prepare_step_limits, daemon=True).start()
+    stances = stance_library.load_stances()  # Normal first, the page opens with it
+    threading.Thread(target=prepare_step_limits, daemon=True, args=(
+        [stances["normal"]] + [stance for name, stance in stances.items() if name != "normal"],)).start()
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()

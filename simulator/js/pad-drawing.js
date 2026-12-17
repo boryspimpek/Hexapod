@@ -60,13 +60,13 @@ const FACE = {
   cross: [0, 1, '<path d="M-7.5 -7.5 L7.5 7.5 M7.5 -7.5 L-7.5 7.5"/>'],
   square: [-1, 0, '<path d="M-7.8 -7.8 H7.8 V7.8 H-7.8 Z"/>'],
 };
-const ARROWS = {up: 0, right: 90, down: 180, left: 270};  // only up and down have a data-key
+const ARROWS = {up: 0, next: 90, down: 180, prev: 270};  // names as in input.js
 
 export const liveSvg = `<svg class="pad-live" ${box}>
   <path class="pad-key" data-key="r1" d="${shoulder(1)}"/>
   <g transform="translate(${-CLUSTER.x} ${CLUSTER.y})">
     ${Object.entries(ARROWS).map(([name, angle]) => `<g transform="rotate(${angle})">
-      <g class="pad-key arrow ${angle % 180 ? "unused" : ""}" ${angle % 180 ? "" : `data-key="${name}"`}>
+      <g class="pad-key arrow" data-key="${name}">
         <path class="cap" d="M-14 -56 Q-14 -59 -11 -59 H11 Q14 -59 14 -56 V-28 L0 -12 L-14 -28 Z"/>
         <path class="mark" d="M0 -50 L5.5 -41 H-5.5 Z"/>
       </g></g>`).join("")}

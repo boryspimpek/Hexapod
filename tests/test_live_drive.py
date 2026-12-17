@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import simulator
+import tests  # noqa: F401, config stances instead of the saved ones
 from robot import config as cfg
 from robot.link_lock import RobotLinkBusy
 from robot.live_drive import LiveDrive

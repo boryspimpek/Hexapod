@@ -35,6 +35,13 @@ def read_odometry(value):
             "contacts": {name: list(point) for name, point in contacts.items()}}
 
 
+def move_body(odometry, shift):
+    """Robot przesunięty o `shift` (x do przodu, y w lewo) [mm] w swoich osiach."""
+    (x, y), c, s = shift, math.cos(odometry["yaw"]), math.sin(odometry["yaw"])
+    position = odometry["position"]
+    return {**odometry, "position": [position[0] + c * x - s * y, position[1] + s * x + c * y]}
+
+
 def advance_odometry(previous, feet, phase, *, moving=True, gait=None, turn=0.0,
                      reverse=False, body=None):
     """Estimate pose change from shared stance targets.

@@ -79,20 +79,20 @@ choice is stored in the browser; poses and sequences come from `poses.json`.
 - In Drive, both in the preview and LIVE, the robot finishes its step, goes to the pose or
   through the steps of the sequence, and holds the last pose.
 - Until the last pose is reached, all other controls that move the robot are locked: the
-  sticks, the D-pad and the other buttons on the pad, and the sliders, **Start pose**, the
+  sticks, the D-pad and the other buttons on the pad, and the sliders, the stances, the
   gait and every ▶ on the page (greyed out). This holds in Pose too, also for playback
   started from the library.
 - **Pressing the same button again, or ■ Stop, freezes the robot where it is** and unlocks
   the controls. Turning LIVE off does the same for the real robot, while the preview plays
   on. Switching between Drive and Pose also ends the playback.
 - **After a stop, whatever is pressed next only moves the robot back to the start pose**
-  (`robot/config.py`) and does nothing else; the press after that works as usual. In Drive
+  (the Normal stance) and does nothing else; the press after that works as usual. In Drive
   this means any stick, button, the D-pad, R1 or a stance slider; the sliders keep their
   values. In Pose it means the four buttons, while the sliders and the library still act at
   once, so a stopped pose can be adjusted and saved. The controls are locked on the way
   back too; any of the four buttons or ■ Stop stops it.
 - When a pose or sequence has ended by itself, a stick, the D-pad, a height or foot-offset
-  slider or **Start pose** takes over: all legs move smoothly back to the stance from the
+  slider or another stance takes over: all legs move smoothly back to the stance from the
   sliders, and then the robot walks. A stick held since before the end must be released
   first. The sliders themselves are not changed by a pose.
 - In Pose the button plays the pose or sequence like ▶ in the library; the sticks do nothing.
@@ -100,6 +100,26 @@ choice is stored in the browser; poses and sequences come from `poses.json`.
   times; both take longer if a servo would otherwise exceed `SERVO_PANEL_MAX_SPEED`.
 - A single pose and the return to walking move all legs at once. After lying down, play
   `get up` before using the sticks. Drive accepts sequences of up to 100 steps.
+
+### Stances
+
+The **Stance** card in Drive has three stances, each with its own body height and foot
+offsets: **Low**, **Normal** and **High**. Choose one there, with D-pad left / right or with
+the keys **Z** / **C** (the next lower / higher one, without going round).
+
+- The robot finishes its step and moves its legs one at a time, so the feet do not scrape
+  the floor; the body leans away from the leg that is in the air. This takes 4 seconds
+  (`STANCE_CHANGE_SECONDS`), then it walks on if the stick is still held. When only the
+  height differs, it changes without any steps.
+- On the way the controls are locked, as while playing a pose; □ ✕ ○ △ or ■ Stop stops it.
+- The sliders below show the stance and can be moved as before. Choosing the same stance
+  again undoes that; **Save to …** keeps it. Saved stances are in `stances.json`, the
+  original ones in `robot/config.py` (`STANCES`).
+- A change that the legs cannot make is refused with a message and the robot stays.
+- From a held pose all legs move to the stance at once.
+
+The page always opens with Normal, and Normal is the start pose everywhere in the simulator.
+`main.py` uses the start stance from `robot/config.py`.
 
 ### Controls and preview
 
@@ -236,17 +256,14 @@ The browser uses the standard gamepad mapping (left axes 0/1, right axes 2/3).
 `R1_BUTTON` sets the hardware button index (10, verified on this controller). If your driver uses
 a different mapping, identify R1 using `python -m robot.joystick` and change
 this setting. The browser uses standard gamepad button 5 for R1.
-The "Gait parameters" panel lets you adjust `trot_gait_speed` and `crawl_gait_speed`,
+The **Stance** and **Gait** cards let you adjust `trot_gait_speed` and `crawl_gait_speed`,
 `step_length`, `step_height`, `turn_step_angle`, and `z_height` live.
 `z_height` sets a shared baseline. `step_length` is the longest step: where a leg cannot
 reach that far (mostly sideways and while turning), the robot shortens it by itself, and
 **Step** under the view shows the one in use. Pointing at a slider's label shows its name in
 `robot/config.py`.
-**Start pose** in the same panel moves `z_height` and the foot offsets back to the values
-from `robot/config.py` (the same stance as **Start pose** in Pose mode); the gait, speeds
-and step sizes stay as set. Moving one of these sliders meanwhile keeps the manual value.
-**Reset gait** does the opposite: gait speeds, `step_length` and `step_height` go back to
-the config, while the selected gait, height and foot offsets stay.
+**Reset gait** brings gait speeds, `step_length` and `step_height` back to the config,
+while the selected gait and the stance stay.
 The simulator has two foot-offset sliders: `x_offset_front` mirrors its value
 to the rear pair with the opposite sign, and `y_offset_front` applies the same
 value to both pairs. The rear coordinates are derived automatically.
@@ -455,11 +472,12 @@ the requested angle, clipped angle, and limit in the terminal at most once per s
 - `robot/joystick.py`: functions for opening, reading, and closing the gamepad.
 - `robot/transport.py`: UDP socket and the shared ESP command format.
 - `robot/live_drive.py`: walking the real robot from the simulator (Drive, LIVE).
+- `robot/stances.py`: the stances Low / Normal / High and the change between them leg by leg.
 - `robot/servo_driver.py`: servo sliders, poses and sequences of the simulator (Pose).
 - `simulator.py`: API validation, preview preparation, and the HTTP server.
 - `simulator/`: HTML and CSS for the preview; `simulator/js/` holds its JavaScript
   modules (`main.js` entry point, `scene.js` 3D view, `topview.js` 2D view,
-  `stability.js`, `input.js` pad/keyboard, `hud.js`, `drive.js`, `servos.js`,
+  `stability.js`, `input.js` pad/keyboard, `hud.js`, `drive.js`, `stances.js`, `servos.js`,
   `servo-queue.js`, `library.js` poses and sequences, `robot-link.js` robot switch,
   `ui.js` panels and cards).
 - `tools/`: helper tools.

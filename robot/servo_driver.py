@@ -13,9 +13,10 @@ import time
 from . import config as cfg
 from .kinematics import forward_kinematics, inverse_kinematics
 from .link_lock import acquire_robot_link
-from .motion import JOINT_NAMES, calculate_frame
+from .motion import JOINT_NAMES, calculate_frame, smoothstep
 from .poses import leg_from_foot
 from .servos import JOINTS, apply_offsets, correct_angle, limit_angle
+from .stances import load_stances, stance_legs
 from .transport import open_socket, send_servos
 
 
@@ -38,22 +39,13 @@ def command_feet(commands):
 
 
 def start_pose():
-    """Komendy pozycji startowej z configu (IK, inwersja, trim, limity)."""
+    """Komendy postawy z configu (IK, inwersja, trim, limity); blisko niej wstaje też ESP."""
     return dict(calculate_frame()["servos"])
 
 
 def start_legs():
-    """Pozycja startowa jako kąty logiczne {noga: {staw: kąt}}."""
-    commands = start_pose()
-    return {leg: {joint: command_to_geometric(joints[joint][cfg.SERVO_ID],
-                                              commands[joints[joint][cfg.SERVO_ID]])
-                  for joint in JOINT_NAMES} for leg, joints in cfg.LEGS.items()}
-
-
-def smoothstep(t):
-    """0..1 -> 0..1 z zerową prędkością na początku i końcu."""
-    t = min(1.0, max(0.0, t))
-    return t * t * (3.0 - 2.0 * t)
+    """Pozycja startowa w symulatorze, czyli postawa Normal: kąty logiczne {noga: {staw: kąt}}."""
+    return stance_legs(load_stances()["normal"])
 
 
 def move_toward(current, target, max_step):
@@ -154,10 +146,11 @@ class ServoDriver:
             self.target.update(parsed)
 
     def load_start_pose(self):
+        commands, _ = self.geometric_to_commands(start_legs())
         with self.mutex:
             self._stop_playback()
             self._reset_offset()
-            self.target = start_pose()
+            self.target = commands
 
     def geometric_to_commands(self, legs):
         """{noga: {staw: kąt logiczny}} -> ({id: komenda}, [przycięte stawy])."""
