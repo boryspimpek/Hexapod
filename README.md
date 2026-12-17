@@ -34,7 +34,8 @@ marks what is chosen or can be moved. While LIVE is on, the view has a red frame
 
 The robot is the CAD model from Fusion 360 (`simulator/model/robot.json`). After a change in
 the design, `tools/fusion_export.py` writes this file again; the dimensions used in the
-calculations stay in `robot/config.py`.
+calculations stay in `robot/config.py`. The warning stripes on the body are not in the design:
+`simulator/js/robot-model.js` paints them.
 A part turns red when its servo is at a limit; the small blue cross is where the foot should be.
 
 ### Driving the real robot

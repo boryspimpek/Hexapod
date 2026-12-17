@@ -19,6 +19,48 @@ function readPart({points, triangles, color, servo}, unit) {
   return {servo, geometry, edges: new THREE.EdgesGeometry(geometry, 35),
           material: new THREE.MeshStandardMaterial({color, roughness: servo ? 0.6 : 0.85})};
 }
+
+// Warning stripes on the flat outer walls of the body. Painted here and not in robot.json,
+// so they stay after a new export from Fusion.
+const STRIPED_COLOR = "#a8abae";  // only the light shell, without the dark frame and bottom
+const STRIPES = 22;  // mm along the wall, a yellow and a black one together
+function stripesMaterial() {
+  const image = document.createElement("canvas");
+  const size = image.width = image.height = 128;
+  const g = image.getContext("2d");
+  g.fillStyle = "#e8ad23";  // like the legs
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = "#17181a";
+  for (const x of [-size, 0]) {  // the slanted stripe, continued from tile to tile
+    g.beginPath();
+    g.moveTo(x, size); g.lineTo(x + size / 2, size); g.lineTo(x + size * 1.5, 0); g.lineTo(x + size, 0);
+    g.fill();
+  }
+  const map = new THREE.CanvasTexture(image);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({map, roughness: 0.85});
+}
+function paintStripes(part, outline) {
+  const {geometry} = part, points = geometry.attributes.position.array, index = geometry.index.array;
+  const [front, side] = [0, 1].map(axis => Math.max(...outline.map(point => point[axis])));
+  const uv = new Float32Array(points.length / 3 * 2);
+  const plain = [], striped = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const triangle = [...index.slice(i, i + 3)];
+    const liesAt = (axis, edge) => triangle.every(p => Math.abs(points[3 * p + axis] - edge) < 0.1);
+    const along = liesAt(0, front) || liesAt(0, -front) ? 1 : liesAt(1, side) || liesAt(1, -side) ? 0 : null;
+    (along === null ? plain : striped).push(...triangle);
+    if (along !== null) for (const p of triangle)
+      uv.set([points[3 * p + along] / STRIPES, points[3 * p + 2] / STRIPES], 2 * p);
+  }
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex([...plain, ...striped]);
+  geometry.addGroup(0, plain.length, 0);
+  geometry.addGroup(plain.length, striped.length, 1);
+  part.material = [part.material, stripesMaterial()];
+}
+
 function makeLink(parts) {
   const link = new THREE.Group();
   for (const {geometry, edges, material} of parts) {
@@ -45,6 +87,9 @@ export function createRobotModel(parent) {
     parts = Object.fromEntries(["body", ...LINKS].map(name =>
       [name, model[name].map(part => readPart(part, model.unit))]));
     bodyOutline = model.outline;
+    parts.body.forEach((part, i) => {
+      if (model.body[i].color === STRIPED_COLOR) paintStripes(part, bodyOutline);
+    });
   });
   function build(names) {
     body = makeLink(parts.body).link;
