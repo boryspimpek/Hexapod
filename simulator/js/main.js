@@ -4,6 +4,7 @@ import {initLayout, setChip, showAlert} from "./ui.js";
 import {showRobotLink} from "./robot-link.js";
 import {drawRobot, renderScene} from "./scene.js";
 import {drawTopView} from "./topview.js";
+import {updateTelemetry} from "./telemetry.js";
 import {recordMargin, updateStabilityStats, drawMarginChart} from "./stability.js";
 import {clearKeys} from "./input.js";
 import {updateHud} from "./hud.js";
@@ -21,7 +22,7 @@ let serverOk = null;
 function showServerState(ok, message = "") {
   if (ok === serverOk && ok) return;
   serverOk = ok;
-  setChip("chip-server", ok ? "ok" : "error", ok ? "Server" : "Server error", message || "Simulator server");
+  setChip("chip-server", ok ? "ok" : "error", ok ? "Connected" : "Error", message || "Simulator server");
 }
 function showError(message) {
   status.className = "warning"; status.hidden = false;
@@ -33,6 +34,7 @@ function drawFrame(frame) {
   drawRobot(frame);  // also sets frame.support.level for the views below
   showJointAngles(frame);
   drawTopView(frame);
+  updateTelemetry(frame);
   recordMargin(frame);
   updateStabilityStats();
   drawMarginChart();

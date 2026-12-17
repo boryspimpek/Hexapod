@@ -21,7 +21,7 @@ export const shortName = id => id.replace(/\s*\(.*$/, "").trim() || "Gamepad";
 export const statusText = input => lockHint(input.source) || (
   app.mode !== "walk" ? "Pose mode: the buttons play their poses, the sticks do nothing"
     : input.source === "pad" ? `Pad: ${shortName(input.name)}`
-    : "Keyboard: WASD walk · ←→ turn · ↑↓ height · Shift body · V view");
+    : "WASD walk, ←→ turn, ↑↓ height, Shift body, V view");
 
 export function updateHud() {
   const input = inputSnapshot();

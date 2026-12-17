@@ -32,6 +32,13 @@ def geometric(driver, key="target"):
                   for j in JOINT_NAMES} for leg, joints in cfg.LEGS.items()}
 
 
+def foot_beyond_tibia_limit():
+    """LF foot within reach, but the tibia servo would need 3° below its limit (any trim)."""
+    _, _, (low, _), trim = cfg.LEGS["lf"]["tibia"]
+    return list(forward_kinematics([90.0, 95.0, low - trim - 3.0], cfg.l_coxa, cfg.l_femur,
+                                   cfg.l_tibia, mount_angle=cfg.COXA_MOUNT_ANGLES["lf"])[3])
+
+
 class PoseLibraryTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -336,9 +343,7 @@ class FootPoseTests(unittest.TestCase):
             poses.resolve_steps([{"pose": "stand", "duration": 1.0}], self.file)
 
     def test_foot_needing_angle_beyond_servo_limit_is_rejected(self):
-        # 238 mm from coxa on the belly floor: reachable, but tibia would need < 0° (limit 0°).
-        reach = 238.0 / 2 ** 0.5
-        self.set_foot("lf", [reach, reach, -cfg.BODY_BOTTOM_BELOW_COXA])
+        self.set_foot("lf", foot_beyond_tibia_limit())
         with self.assertRaisesRegex(ValueError, "LF/tibia.*limit"):
             poses.get_pose("stand", self.file)
 
@@ -346,7 +351,8 @@ class FootPoseTests(unittest.TestCase):
         legs = {leg: dict(angles) for leg, angles in self.legs.items()}
         a = legs["lf"]
         x, y, z = self.foot("lf", a)
-        alpha = math.degrees(math.atan2(math.hypot(x, y) - cfg.l_coxa, -z))
+        alpha = math.degrees(math.atan2(math.hypot(x, y) - cfg.l_coxa,
+                                        -z - cfg.FOOT_HEIGHT))
         beta = a["femur"] + FEMUR_OFFSET - alpha
         # Mirror the knee across the hip–foot line: same foot, other IK solution.
         legs["lf"] = {"coxa": a["coxa"], "femur": alpha - beta - FEMUR_OFFSET,
@@ -396,8 +402,7 @@ class FootSliderTests(unittest.TestCase):
 
     def test_point_beyond_servo_limit_is_reported(self):
         driver = make_driver()
-        reach = 238.0 / 2 ** 0.5  # reachable, but tibia would need < 0°
-        errors = driver.set_feet({"lf": [reach, reach, -cfg.BODY_BOTTOM_BELOW_COXA]})
+        errors = driver.set_feet({"lf": foot_beyond_tibia_limit()})
         self.assertRegex(errors["lf"], "LF/tibia.*limit")
 
     def test_slider_cancels_playback_and_body_height(self):

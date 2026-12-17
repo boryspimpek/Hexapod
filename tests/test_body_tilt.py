@@ -34,7 +34,7 @@ class BodyTiltTests(unittest.TestCase):
                             self.assert_point_equal(world_point(name, foot, tilted["body_offset"],
                                                                 tilted["body_rotation"]), expected)
 
-    @patch.object(cfg, "BODY_TILT_MAX", 8)  # the body stays off the floor
+    @patch.object(cfg, "BODY_TILT_MAX", 5)  # the body stays off the floor
     def test_simulator_tilt_signs_and_stationary_targets(self):
         baseline = simulate({})
         for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, -1)):

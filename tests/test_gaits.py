@@ -287,7 +287,7 @@ class GaitTests(unittest.TestCase):
             strides.append(frame["stride"])
         forward, sideways, _, turning = strides
         self.assertEqual(forward, 190)
-        self.assertLess(sideways, 130)
+        self.assertLess(sideways, 140)
         self.assertLess(turning, forward)
 
     def test_sudden_stick_changes_do_not_jump_the_servos(self):

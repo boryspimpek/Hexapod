@@ -22,8 +22,19 @@ Clicking the pad in the top bar opens **Controls**: a drawing of the pad that sh
 every control does and where the buttons get their actions (see [Pad buttons](#pad-buttons)).
 Playing a quick pose, a library pose or a sequence from its list in Drive switches to Pose;
 pad buttons do not. The right panel holds the settings of the current mode. Panels can be hidden with the buttons at both ends of the
-top bar, and cards can be collapsed; both are remembered. The 3D view shows view
-options in the top-right corner and the pad/keyboard input in the bottom-right corner.
+top bar, and cards can be collapsed; both are remembered. The view options are above the 3D
+view and the pad/keyboard input is in its bottom-right corner.
+
+The line under the view is the telemetry: gait, phase, the step in use, the CoM margin, the
+feet on the ground, joints at a servo limit, height, roll, pitch, heading, position and the
+time between frames (20 ms when the computer keeps up). In a narrow window the last fields
+drop out. Green, amber and red always mean a state (good, close to a limit, past it); blue
+marks what is chosen or can be moved. While LIVE is on, the view has a red frame.
+
+The robot is the CAD model from Fusion 360 (`simulator/model/robot.json`). After a change in
+the design, `tools/fusion_export.py` writes this file again; the dimensions used in the
+calculations stay in `robot/config.py`.
+A part turns red when its servo is at a limit; the small blue cross is where the foot should be.
 
 ### Driving the real robot
 
@@ -58,7 +69,7 @@ The **Controls** panel drops down from the pad in the top bar (click it again, �
 close); the robot can be driven while it is open. The drawing follows the pad or keyboard
 live: pressed controls light up together with their callouts, holding R1 changes what the
 sticks are described as doing, controls that do nothing at the moment are dimmed, and the
-button that would stop the robot glows amber. With a pad connected the light bar is lit.
+button that would stop the robot has an amber ring. With a pad connected the light bar is green.
 
 There □ ✕ ○ △ (keys **E**, **X**, **Q**, **T**) get their actions: any saved pose or
 sequence, a gait change, or nothing. By default □ is `home`, ○ is `zero`, ✕ changes the
@@ -113,7 +124,7 @@ controls tilt instead of walking; an existing gait ramps down. Both sticks can
 be used together to combine tilt and body translation. The inverse body pose
 compensates all three foot coordinates, keeping stationary foot targets fixed
 on the ground. During gait ramp-down, feet finish their gait motion.
-The simulator shows servo-limit clipping in orange; fixed foot targets are
+The simulator shows servo-limit clipping in red; fixed foot targets are
 achieved by the physical legs only within their mechanical and servo limits.
 
 The simulator also tracks the robot's position and heading on the ground.
@@ -124,9 +135,10 @@ Each new support pair establishes fresh ground contacts. This is kinematic
 odometry based on commanded targets; it does not model friction, slipping,
 collisions, or balance, and servo clipping can make the displayed feet diverge
 from their targets. Body shifts and tilts under R1 retain the ground targets.
-When the body is lowered or tilted until its underside (`BODY_BOTTOM_BELOW_COXA` below
-the coxa axis) touches the ground, the robot rests on it in both modes, instead of the
-floor cutting through the body. Legs of a robot lying on its belly do not move it.
+When the body is lowered or tilted until its underside touches the ground, the robot rests
+on it in both modes, instead of the floor cutting through the body. A lowered robot lies on
+the bottom plate (`BODY_BOTTOM_*` in `robot/config.py`), a tilted one leans on the coxa
+brackets (`COXA_BOTTOM_*`). Legs of a robot lying on its belly do not move it.
 **Follow robot** toggles camera tracking while preserving camera rotation,
 zoom, and pan. **Reset position** returns the robot's world position and heading
 to their starting values. Each browser tab has its own travel state; reloading
@@ -228,7 +240,8 @@ The "Gait parameters" panel lets you adjust `trot_gait_speed` and `crawl_gait_sp
 `step_length`, `step_height`, `turn_step_angle`, and `z_height` live.
 `z_height` sets a shared baseline. `step_length` is the longest step: where a leg cannot
 reach that far (mostly sideways and while turning), the robot shortens it by itself, and
-the panel shows the step in use: `190 (now 125) mm`.
+**Step** under the view shows the one in use. Pointing at a slider's label shows its name in
+`robot/config.py`.
 **Start pose** in the same panel moves `z_height` and the foot offsets back to the values
 from `robot/config.py` (the same stance as **Start pose** in Pose mode); the gait, speeds
 and step sizes stay as set. Moving one of these sliders meanwhile keeps the manual value.
@@ -279,6 +292,10 @@ local coordinate system of each leg:
 - `X` – direction along the robot's front-to-back axis,
 - `Y` – direction outward from the robot; positive `Y` points outward for every leg,
 - `Z` – vertical direction; positive `Z` points upward.
+
+The foot position is the underside of the rubber foot, which is `FOOT_HEIGHT` (9.5 mm) below
+the end of the Tibia segment. So with `z_height = -60` the Coxa joints are 60 mm above the
+ground. Below, `z` is the height of the end of the Tibia: the target `Z` plus `FOOT_HEIGHT`.
 
 ### Calculations
 
@@ -465,7 +482,7 @@ python simulator.py
 python -m tools.manual_servos
 python -m tools.calibrate_servos
 python tools/print_angles.py
-python -m tools.max_step --x 100 --y 100 --z -50 --height 60 --gait crawl
+python -m tools.max_step --x 100 --y 100 --z -60 --height 60 --gait crawl
 python -m tools.max_step_window
 python -m robot.joystick
 ```

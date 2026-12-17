@@ -5,10 +5,14 @@ export const $ = id => document.getElementById(id);
 export const LEG_NAMES = ["lf", "rf", "lr", "rr"];
 export const JOINTS = ["coxa", "femur", "tibia"];
 
+// Colors and fonts of the canvases: the same variables as in style.css.
+const css = getComputedStyle(document.documentElement);
+export const THEME = Object.fromEntries(["background", "panel", "line", "line-strong", "text", "muted",
+  "accent", "plan", "scene", "grid", "grid-major", "sans", "mono"]
+  .map(name => [name.replace(/-(\w)/, (_, c) => c.toUpperCase()), css.getPropertyValue(`--${name}`).trim()]));
 // Stability colors, shared by the 3D overlay, the 2D view and the chart.
-export const SUPPORT_COLORS = {ok: 0x35d0ba, near: 0xffb347, out: 0xff6b57};
-export const COM_PLAN_COLOR = "#c7a6ff";  // planner region and target (2D view)
-export const cssColor = hex => `#${hex.toString(16).padStart(6, "0")}`;
+export const SUPPORT_COLORS = Object.fromEntries(Object.entries({ok: "--ok", near: "--near", out: "--warning"})
+  .map(([level, name]) => [level, css.getPropertyValue(name).trim()]));
 
 // Mutable state shared between modules (an importer cannot reassign an export).
 export const app = {

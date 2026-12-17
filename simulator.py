@@ -1,6 +1,6 @@
 """Local HTML simulator. Run: python simulator.py (no pygame required).
 Pomarańczowy: osiągnięty limit serwa. Turkusowy pierścień: zadana pozycja stopy. 
-Bryła korpusu jest przybliżona; mocowania pochodzą z LEG_ORIGINS.
+Spód robota i stopy mają wymiary z config.py; mocowania pochodzą z LEG_ORIGINS.
 Podgląd wszystkich 12 serw.
 Oba tryby wysyłają do ESP tylko po włączeniu przełącznika Robot w górnym pasku i
 zajmują wtedy łącze (robot/link_lock.py): Walk (w interfejsie: Drive) chodzi robotem
@@ -23,7 +23,7 @@ from robot.kinematics import forward_kinematics
 from robot.motion import (smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES,
                           REACH_TURNS)
 from robot.body import body_center, pose_point
-from robot.odometry import read_odometry, advance_odometry
+from robot.odometry import BODY_CORNERS, read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
 from robot.stability import support_state, stability_metric, resting_pose
 from robot.link_lock import RobotLinkBusy
@@ -37,7 +37,7 @@ from robot import poses as pose_library
 ASSETS = Path(__file__).resolve().parent / "simulator"
 # Pliki interfejsu serwowane z katalogu simulator/ (także podkatalogi, np. js/).
 ASSET_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
-               ".svg": "image/svg+xml"}
+               ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json"}
 PARAMETER_SPECS = {
     "trot_gait_speed": {"min": 0, "max": 2, "step": 0.05, "unit": "Hz"},
     "crawl_gait_speed": {"min": 0, "max": 1, "step": 0.05, "unit": "Hz"},
@@ -58,7 +58,7 @@ def parameter_specs():
 
 
 def body_size():
-    """Wymiary prostopadłościanu korpusu [mm]: (długość, szerokość, grubość)."""
+    """Wymiary prostopadłościanu korpusu do rysowania [mm]: (długość, szerokość, grubość)."""
     dimensions = tuple(max(p[i] for p in cfg.LEG_ORIGINS.values())
                        - min(p[i] for p in cfg.LEG_ORIGINS.values()) for i in range(2))
     return (dimensions[0] + 30, dimensions[1],
@@ -72,33 +72,40 @@ def body_box_center():
     return (cx, cy, cz + (cfg.BODY_TOP_ABOVE_COXA - cfg.BODY_BOTTOM_BELOW_COXA) / 2)
 
 
-def body_bottom_corners():
-    """Dolne narożniki korpusu w osiach korpusu: punkty podparcia, gdy leży na brzuchu."""
+def underside(geometry):
+    """Spód robota w osiach korpusu: narożniki płyty (BODY_CORNERS) i uchwyty coxa, które
+    obracają się z nogami i przy przechyle dotykają podłogi pierwsze."""
     cx, cy, cz = body_center()
-    length, width, _ = body_size()
-    return {f"body_{x_name}{y_name}": (cx + x * length / 2, cy + y * width / 2,
-                                       cz - cfg.BODY_BOTTOM_BELOW_COXA)
-            for x_name, x in (("f", 1), ("r", -1)) for y_name, y in (("l", 1), ("r", -1))}
+    length, width = cfg.BODY_BOTTOM_SIZE
+    points = {name: (cx + x * length / 2, cy + y * width / 2, cz - cfg.BODY_BOTTOM_BELOW_COXA)
+              for name, (x, y) in zip(BODY_CORNERS, ((1, 1), (1, -1), (-1, 1), (-1, -1)))}
+    for name, angles in geometry.items():
+        axis, femur = joint_points(name, angles)[:2]
+        reach = cfg.COXA_BOTTOM_REACH / cfg.l_coxa
+        points[f"coxa_{name}"] = (axis[0] + reach * (femur[0] - axis[0]),
+                                  axis[1] + reach * (femur[1] - axis[1]),
+                                  axis[2] - cfg.COXA_BOTTOM_BELOW_COXA)
+    return points
 
 
 def resting_on(geometry, previous=None):
-    """Na czym oprze się sztywny robot o tych kątach: stopy i spód korpusu (oba tryby)."""
+    """Na czym oprze się sztywny robot o tych kątach: stopy i spód (oba tryby)."""
     return resting_pose({**{name: joint_points(name, angles)[3]
-                            for name, angles in geometry.items()}, **body_bottom_corners()},
+                            for name, angles in geometry.items()}, **underside(geometry)},
                         body_center(), previous=previous)
 
 
-def floor_support(legs, rest, com, body_offset=(0, 0, 0)):
-    """Podłoga pod robotem opartym jak w `rest` i jego podparcie: nogi ("feet") i korpus ("body")."""
-    corners = {name: pose_point(point, body_offset, rest["roll"], rest["pitch"])
-               for name, point in body_bottom_corners().items()}
-    points = {**{name: leg["points"][3] for name, leg in legs.items()}, **corners}
+def floor_support(legs, rest, com, geometry, body_offset=(0, 0, 0)):
+    """Podłoga pod robotem opartym jak w `rest` i jego podparcie: nogi ("feet") i spód ("body")."""
+    bottom = {name: pose_point(point, body_offset, rest["roll"], rest["pitch"])
+              for name, point in underside(geometry).items()}
+    points = {**{name: leg["points"][3] for name, leg in legs.items()}, **bottom}
     ground = min(points[name][2] for name in rest["contacts"] or points)
     support = support_state(points, ground, com)
-    # "feet" zostaje listą nóg (UI liczy z niej nogi); narożniki korpusu osobno.
-    support["body"] = [name for name in support["feet"] if name in corners]
+    # "feet" zostaje listą nóg (UI liczy z niej nogi); punkty spodu osobno.
+    support["body"] = [name for name in support["feet"] if name in bottom]
     support["feet"] = [name for name in support["feet"] if name in legs]
-    return ground, support, corners
+    return ground, support, bottom
 
 
 def asset_file(url_path):
@@ -322,8 +329,8 @@ def simulate(data):
     # first (low z_height or a deep tilt): then the robot rests on it, as in Pose mode.
     # A held pose can stand on anything, so it always rests.
     ground, rest = parameters["z_height"], None
-    if held_angles or min(pose_point(corner, body_offset, *planned_rotation[:2])[2]
-           for corner in body_bottom_corners().values()) < ground - 1e-6:
+    if held_angles or min(pose_point(point, body_offset, *planned_rotation[:2])[2]
+           for point in underside(geometry).values()) < ground - 1e-6:
         rest = resting_on(geometry, data.get("contacts"))
         body_rotation = frame["body_rotation"] = (rest["roll"], rest["pitch"], 0.0)
     for name, leg in frame["legs"].items():
@@ -333,6 +340,7 @@ def simulate(data):
     frame.update(state)
     size = body_size()
     center = body_center()
+    frame["foot_height"] = cfg.FOOT_HEIGHT
     frame["body"] = {
         "center": pose_point(body_box_center(), body_offset, *body_rotation[:2]),
         "size": size,
@@ -352,9 +360,9 @@ def simulate(data):
                                 ground, com)
         support["body"] = []
     else:
-        ground, support, corners = floor_support(frame["legs"], rest, com, body_offset)
-        if len(support["body"]) >= 3:
-            belly = corners
+        ground, support, bottom = floor_support(frame["legs"], rest, com, geometry, body_offset)
+        if sum(name in support["body"] for name in BODY_CORNERS) >= 3:
+            belly = {name: bottom[name] for name in BODY_CORNERS}
     support["metric"] = stability_metric(gait_settings(frame["gait"]))
     frame.update(ground=ground, support=support, contacts=support["feet"] + support["body"])
     frame["odometry"] = advance_odometry(
@@ -372,8 +380,8 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
     Kąty liczone z bieżących komend (bez trimu i inwersji). Przechył korpusu
     wynika z tego, na których stopach sztywny robot stanąłby na płaskiej
     podłodze (resting_pose: CoM = środek geometryczny, bez ugięć serw,
-    poślizgu i dynamiki). Podparciem mogą być też dolne narożniki korpusu, gdy
-    robot leży na brzuchu. Środek korpusu zostaje w miejscu, podłoga pod spodem.
+    poślizgu i dynamiki). Podparciem może być też spód robota (underside), gdy
+    leży na brzuchu. Środek korpusu zostaje w miejscu, podłoga pod spodem.
     """
     gait = cfg.DEFAULT_GAIT if gait is None else gait
     gait_settings(gait)
@@ -398,11 +406,11 @@ def manual_frame(snapshot, odometry=None, gait=None, previous_contacts=None):
     for name, leg in legs.items():
         leg["points"] = joint_points(name, geometry[name], (0, 0, 0), rotation)
         leg["target_world"] = leg["points"][3]
-    ground, support, _ = floor_support(legs, pose, center)
+    ground, support, _ = floor_support(legs, pose, center, geometry)
     support["metric"] = stability_metric(gait_settings(gait))
     size = body_size()
     frame = {
-        "mode": "servos", "legs": legs, "servos": servos,
+        "mode": "servos", "legs": legs, "servos": servos, "foot_height": cfg.FOOT_HEIGHT,
         "body_rotation": rotation, "body_offset": (0.0, 0.0, 0.0),
         "body": {"center": pose_point(body_box_center(), (0, 0, 0), *rotation[:2]), "size": size,
                  "nose": pose_point((center[0] + (size[0] - 30) / 2 + 15, center[1], center[2]),

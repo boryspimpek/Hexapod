@@ -6,11 +6,13 @@ Konwencja osi (WAŻNE):
     - Y: kierunek na zewnątrz nogi (w stronę spoczynkowego rozstawienia)
          -> zmiana Y zmienia wysięg nogi (r), pracują Femur/Tibia
     - Z: pionowo w górę/w dół
+
+Pozycja stopy to spód gumowej stopy: FOOT_HEIGHT pod końcem tibii (l_tibia).
 """
 
 import math
 
-from .config import COXA_ZERO, TIBIA_OFFSET, FEMUR_OFFSET
+from .config import COXA_ZERO, TIBIA_OFFSET, FEMUR_OFFSET, FOOT_HEIGHT
 
 def inverse_kinematics(x, y, z, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
     """
@@ -28,7 +30,8 @@ def inverse_kinematics(x, y, z, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
     theta_coxa_rad = math.atan2(x, y)
     r = math.hypot(x, y)
     r_prime = r - l_coxa
-    R = math.hypot(r_prime, z)
+    tip = z + FOOT_HEIGHT  # wysokość końca tibii
+    R = math.hypot(r_prime, tip)
 
     max_reach = l_femur + l_tibia
     min_reach = abs(l_femur - l_tibia)
@@ -43,7 +46,7 @@ def inverse_kinematics(x, y, z, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
     cos_tibia = max(-1.0, min(1.0, cos_tibia))
     theta_tibia_rad = math.acos(cos_tibia)
 
-    alpha = math.atan2(r_prime, -z)
+    alpha = math.atan2(r_prime, -tip)
     cos_beta = (l_femur**2 + R**2 - l_tibia**2) / (2 * l_femur * R)
     cos_beta = max(-1.0, min(1.0, cos_beta))
     beta = math.acos(cos_beta)
@@ -67,7 +70,7 @@ def inverse_kinematics(x, y, z, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
         180 - (math.degrees(theta_tibia_rad) - TIBIA_OFFSET))
 
 def forward_kinematics(angles, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
-    """Punkty stawów w osiach celu IK, z obrotem mocowania w stopniach."""
+    """Punkty stawów i stopa w osiach celu IK, z obrotem mocowania w stopniach."""
     coxa = math.radians(angles[0] - COXA_ZERO + mount_angle)
     femur = math.radians(angles[1] + FEMUR_OFFSET)
     tibia = math.radians(angles[2])    
@@ -79,5 +82,5 @@ def forward_kinematics(angles, l_coxa, l_femur, l_tibia, *, mount_angle=0.0):
          -l_femur * math.cos(femur))
     c = (b[0] + l_tibia * math.sin(knee_direction) * radial[0],
          b[1] + l_tibia * math.sin(knee_direction) * radial[1],
-         b[2] - l_tibia * math.cos(knee_direction))
+         b[2] - l_tibia * math.cos(knee_direction) - FOOT_HEIGHT)
     return [(0, 0, 0), a, b, c]

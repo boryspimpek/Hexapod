@@ -5,8 +5,13 @@
 # Długości segmentów nogi [mm].
 l_coxa, l_femur, l_tibia = 40.0, 80.0, 121.25
 
+# l_tibia kończy się na wydruku; gumowa stopa sięga jeszcze tyle niżej [mm]. Punkt stopy
+# w całym programie (IK, z_height, pozycje) to spód gumy, czyli podłoga.
+# Średnia z modelu w Fusion 360: zależnie od pochylenia tibii od 8 (20°) do 11.4 (40°).
+FOOT_HEIGHT = 9.5
+
 # Współrzędne (x, y, z) [mm] w lokalnym układzie danej nogi.
-z_height = -50
+z_height = -60
 x_offset_front = 100
 y_offset_front = 100
 x_offset_rear = - x_offset_front
@@ -61,6 +66,8 @@ STABILITY_WARNING_MARGIN = 10.0  # margines CoM od krawędzi poniżej którego o
 ########################### --- Przesunięcia wynikające z montażu i mechaniki, dodawane do kątów z kinematyki --- ####################################################
 
 COXA_ZERO = 90.0  # przesunięcie coxa, aby 0° było wzdłuż osi robota
+# W offsetach jest też to, jak orczyk siedzi na wieloklinie przy 90° (ząb co 14.4°), dlatego
+# z samego modelu 3D nie da się ich odczytać. Model: zgięcie femura 8.1°, tibii 19.7°.
 TIBIA_OFFSET = -20.0  # korekta uwzględniająca wygięcie segmentu tibia
 FEMUR_OFFSET = 15.0  # korekta uwzględniająca wygięcie segmentu femur
 
@@ -70,29 +77,32 @@ FEMUR_OFFSET = 15.0  # korekta uwzględniająca wygięcie segmentu femur
 #################################################### --- Serwa i kalibracja --- ####################################################################
 
 # Indeksy pól w krotce (servo_id, inverted, limits, trim).
-# femury: limity zwężone do wspólnego zakresu logicznego 47-183 (oryg. 40-180 / 0-140),
+# Trimy femurów dobrane 2026-12-17 tak, żeby prześwit robota zgadzał się z z_height.
+# Trimy dobiera się w "zero" i "home". Nogi wyprostowane na leżąco (strech, lie1-lie4) mają
+# osobną wysokość każdej stopy w poses.json, bo jeden trim nie pasuje do obu końców zakresu tibii.
+# femury: limity zwężone do wspólnego zakresu logicznego 43.5-179.5 (oryg. 40-180 / 0-140),
 # zależą od trimów, po zmianie trimu przelicz.
 SERVO_ID, INVERTED, LIMITS, TRIM = 0, 1, 2, 3
 
 LEGS = {
     'lf': {
         'coxa':  (1,  True,  (35, 160),  0.0),
-        'femur': (2,  False, (40, 176), -7.0),
+        'femur': (2,  False, (40, 176), -3.5),
         'tibia': (3,  False, (0, 150),   0.0),
     },
     'rf': {
         'coxa':  (4,  False, (20, 145),  0.0),
-        'femur': (5,  True,  (0, 136),    3.0),
+        'femur': (5,  True,  (0, 136),   -0.5),
         'tibia': (6,  True,  (30, 180),  0.0),
     },
     'lr': {
         'coxa':  (7,  True,  (20, 145),  0.0),
-        'femur': (8,  True,  (2, 138),    5.0),
+        'femur': (8,  True,  (1.5, 137.5), 1.0),
         'tibia': (9,  True,  (30, 180),  0.0),
     },
     'rr': {
         'coxa':  (10, False, (35, 160),  0.0),
-        'femur': (11, False, (41, 177), -6.0),
+        'femur': (11, False, (41.5, 177.5), -2.0),
         'tibia': (12, False, (0, 150),   0.0),
     },
 }
@@ -114,21 +124,21 @@ MEASURED_LIMITS = {
 }
 
 # Limity symulatora: przestrzeń serwa, BEZ trimów, wpisane ręcznie.
-# Femury: wspólny zakres logiczny 47-183 (jak na robocie po zwężeniu limitów).
-# Odwrócone (5, 8) mają odbicie: 180 - 183 = -3, 180 - 47 = 133.
+# Femury: wspólny zakres logiczny 43.5-179.5 (jak na robocie po zwężeniu limitów).
+# Odwrócone (5, 8) mają odbicie: 180 - 179.5 = 0.5, 180 - 43.5 = 136.5.
 # Po zmianie trimu femurów przelicz je od nowa z MEASURED_LIMITS.
 SIM_LIMITS = {
     1:  (35, 160),   # lf coxa
-    2:  (47, 183),   # lf femur
+    2:  (43.5, 179.5),  # lf femur
     3:  (0, 150),    # lf tibia
     4:  (20, 145),   # rf coxa
-    5:  (-3, 133),   # rf femur (odwrócony)
+    5:  (0.5, 136.5),  # rf femur (odwrócony)
     6:  (30, 180),   # rf tibia
     7:  (20, 145),   # lr coxa
-    8:  (-3, 133),   # lr femur (odwrócony)
+    8:  (0.5, 136.5),  # lr femur (odwrócony)
     9:  (30, 180),   # lr tibia
     10: (35, 160),   # rr coxa
-    11: (47, 183),   # rr femur
+    11: (43.5, 179.5),  # rr femur
     12: (0, 150),    # rr tibia
 }
 
@@ -143,10 +153,13 @@ LEG_ORIGINS = {
     "rr": (-89, -69, 0),
 }
 
-# Bryła korpusu względem płaszczyzny osi coxa (z = 0) [mm]: podgląd 3D i podparcie
-# korpusem, gdy robot leży na brzuchu (tryb Servos).
-BODY_BOTTOM_BELOW_COXA = 26.0  # zmierzone: od spodu korpusu do osi coxa
-BODY_TOP_ABOVE_COXA = 15.0  # niezmierzone (dawny model: korpus 30 mm wyśrodkowany)
+# Spód robota względem płaszczyzny osi coxa (z = 0) [mm], z modelu w Fusion 360: tym robot
+# dotyka podłogi, gdy leży na brzuchu (płyta) albo mocno się przechyli (uchwyty coxa).
+BODY_BOTTOM_SIZE = (164.0, 108.0)  # płyta pod korpusem: długość, szerokość
+BODY_BOTTOM_BELOW_COXA = 26.0
+COXA_BOTTOM_REACH = 54.0  # skraj spodu uchwytu, od osi coxa w stronę femura
+COXA_BOTTOM_BELOW_COXA = 21.0
+BODY_TOP_ABOVE_COXA = 17.5  # bez klatki nad elektroniką
 
 # Obrót mocowania coxa od lokalnej osi +Y (na zewnątrz) w stronę +X.
 # Przód: +45° do przodu; tył: -45° do tyłu, tak samo po obu stronach.

@@ -199,12 +199,12 @@ class LiveDriveTests(LiveDriveCase):
         self.assertEqual(self.live.frame["gait"], "crawl")
 
     def test_unreachable_stance_keeps_the_previous_one(self):
-        far = {"z_height": -110, "x_offset_front": 150, "y_offset_front": 150}
+        close = {"z_height": -cfg.FOOT_HEIGHT, "x_offset_front": 0, "y_offset_front": 0}
         with self.assertRaisesRegex(ValueError, "poza zasięgiem"):
-            self.request("start", **far)
+            self.request("start", **close)
         self.assertFalse(self.lock.taken)
         self.start()
-        response = self.run_for(.2, **far)
+        response = self.run_for(.2, **close)
         self.assertEqual(response["z_height"], cfg.z_height)
         self.assertTrue(response["live"]["error"])
         self.assertEqual(self.live.frame["ground"], cfg.z_height)
@@ -212,7 +212,7 @@ class LiveDriveTests(LiveDriveCase):
 
     def test_step_out_of_reach_waits_for_released_sticks(self):
         # The step gets shorter by itself where a leg cannot reach; turning on the spot does not.
-        far = {"y_offset_front": 150, "x_offset_front": 150, "z_height": -90}
+        far = {"y_offset_front": 150, "x_offset_front": 150, "z_height": -90 - cfg.FOOT_HEIGHT}
         self.start(**far)
         response = self.run_for(3, right_x=1, **far)
         self.assertIn("Puść drążki", response["live"]["error"])

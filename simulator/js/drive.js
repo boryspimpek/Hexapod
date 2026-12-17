@@ -17,9 +17,14 @@ export const parameters = {};
 const parameterRows = {};  // name -> {spec, input, output}
 let stanceSeconds = 1;  // Start pose transition, replaced by the value from robot/config.py
 const gaitSelect = $("gait-select");
-const PARAMETER_LABELS = {
-  x_offset_front: "X offset (front/rear mirrored)",
-  y_offset_front: "Y offset (front/rear equal)",
+const PARAMETER_LABELS = {  // name -> [label, what the tooltip adds to the name in robot/config.py]
+  trot_gait_speed: ["Trot rate", "gait cycles per second"],
+  crawl_gait_speed: ["Crawl rate", "gait cycles per second"],
+  step_length: ["Step length", "the longest step; the one in use is shown under the view"],
+  step_height: ["Step height", "how high a foot is lifted"],
+  z_height: ["Foot height z", "feet relative to the body: lower = higher body"],
+  x_offset_front: ["Foot offset X", "mirrored for the rear legs"],
+  y_offset_front: ["Foot offset Y", "the same for the rear legs"],
 };
 
 export async function loadParameters() {
@@ -45,7 +50,9 @@ export async function loadParameters() {
     row.className = "parameter-row";
     const label = document.createElement("label");
     label.htmlFor = name;
-    label.textContent = PARAMETER_LABELS[name] || name;
+    const [text, hint] = PARAMETER_LABELS[name] || [name, ""];
+    label.textContent = text;
+    label.title = `${name}: ${hint}`;
     const output = document.createElement("output");
     output.htmlFor = name;
     const input = document.createElement("input");
@@ -63,7 +70,7 @@ export async function loadParameters() {
       else changeParameter(name, Number(input.value));
     });
     setParameter(name, spec.default);
-    row.append(label, output, input);
+    row.append(label, input, output);
     $("gait-parameters").appendChild(row);
   }
   $("walk-start-pose").addEventListener("click", event => {
@@ -151,7 +158,7 @@ export function showJointAngles(frame) {
       const delta = limitedAngle - requested;
       cell.querySelector(".angle-before").textContent = requested.toFixed(1);
       cell.querySelector(".angle-after").textContent = `→ ${limitedAngle.toFixed(1)}`;
-      cell.querySelector(".angle-delta").textContent = `Δ ${delta > 0 ? "+" : ""}${delta.toFixed(1)}°`;
+      cell.querySelector(".angle-delta").textContent = `Δ ${delta > 0 ? "+" : ""}${delta.toFixed(1)}`;
       cell.classList.toggle("limited", result.limited[i]);
     });
   }
@@ -242,9 +249,6 @@ export async function walkTick() {
               body_pose: frame.body_pose, contacts: frame.contacts, pose: frame.pose,
               previous_dpad: frame.previous_dpad};
   showPose(frame.pose);
-  // The step in use: shorter than the slider with the stick part way or where a leg cannot reach.
-  const step = frame.ramp && frame.direction.some(Boolean) ? ` (now ${Math.round(frame.stride)})` : "";
-  parameterRows.step_length.output.textContent = `${parameters.step_length}${step} mm`;
   gaitSelect.value = app.walk.requested_gait;
   // Keep the slider and its label in sync with D-pad/keyboard height changes,
   // unless the slider itself has been moved since the request.

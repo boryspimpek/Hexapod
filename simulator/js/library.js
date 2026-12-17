@@ -239,7 +239,7 @@ function renderSequenceList() {
     label.append(meta);
     const state = document.createElement("span");
     state.className = "seq-item-progress";
-    const edit = makeButton("✎", `Edit "${name}"`, false, () => editSequence(name), "icon-button");
+    const edit = makeButton("Edit", `Edit "${name}"`, false, () => editSequence(name), "icon-button");
     row.append(play, label, state, edit);
     return row;
   }));

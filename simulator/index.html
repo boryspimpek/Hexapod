@@ -10,19 +10,18 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M7.5 3.5v13"/></svg>
   </button>
   <div class="brand"><h1>S9-404</h1><span class="sub">Quadruped robot simulator</span></div>
-  <div class="segmented app-mode" role="radiogroup" aria-label="Mode">
+  <div class="app-mode" role="radiogroup" aria-label="Mode">
     <label title="Walk with the pad or the keyboard"><input type="radio" name="app-mode" value="walk" checked> Drive</label>
     <label title="Servo sliders, poses and sequences"><input type="radio" name="app-mode" value="servos"> Pose</label>
   </div>
   <div class="topbar-status">
-    <span class="chip" id="chip-server" title="Simulator server"><i class="dot"></i><span>Connecting…</span></span>
+    <div class="chip" id="chip-server" title="Simulator server"><small>Server</small><i class="dot"></i><span>Connecting…</span></div>
     <button class="chip pad-toggle" id="chip-pad" type="button" aria-expanded="false" aria-controls="pad-panel">
-      <svg viewBox="0 0 24 18" aria-hidden="true"><path d="M7.5 2.5h9c3 0 4.600 4 5.300 8.5.5 3.300-2.5 5.5-4.600 2.600L15.700 11.5H8.300L6.800 13.600C4.700 16.5 1.700 14.300 2.200 11 2.900 6.5 4.5 2.5 7.5 2.5Z"/><path d="M7.800 5.300v3.400M6.100 7h3.400M15.700 5.900v.1M17.5 8v.1"/></svg>
-      <i class="dot"></i><span>No pad</span><i class="chevron"></i>
+      <small>Controls</small><i class="dot"></i><span>No pad</span><i class="chevron"></i>
     </button>
     <label class="chip robot-switch disabled" id="chip-robot">
       <input id="servo-send" type="checkbox" role="switch" disabled aria-label="Send to robot">
-      <i class="dot"></i><span class="robot-label">Robot</span><b id="robot-state">Preview</b><small id="servo-esp"></small>
+      <small>Robot <span id="servo-esp"></span></small><i class="dot"></i><b id="robot-state">Preview</b>
       <span class="switch" aria-hidden="true"></span>
     </label>
   </div>
@@ -121,40 +120,56 @@
   </footer>
 </aside>
 
-<!-- Center: 3D view with overlays. -->
-<main id="viewport">
-  <canvas id="c" aria-label="Trójwymiarowy podgląd robota"></canvas>
-  <canvas id="topview" aria-label="Widok z góry: wielokąt podparcia i rzut środka ciężkości"></canvas>
-  <div class="toast-stack">
-    <p id="status" role="status">Connecting...</p>
-    <p id="alert" class="warning" role="alert" title="Click to dismiss" hidden></p>
-  </div>
-  <div class="view-toolbar">
-    <div class="toolbar-row" role="toolbar" aria-label="View">
-      <div class="segmented view-mode" role="radiogroup" aria-label="View">
-        <label><input type="radio" name="view-mode" value="3d"> 3D</label>
-        <label><input type="radio" name="view-mode" value="inset" checked> 3D + 2D</label>
-        <label><input type="radio" name="view-mode" value="2d"> 2D</label>
-      </div>
-      <label class="toggle"><input id="follow-camera" type="checkbox" checked> Follow robot</label>
-      <label class="toggle"><input id="show-support" type="checkbox" checked> Support / CoM</label>
-      <button id="reset-position" class="button" type="button">Reset position</button>
+<!-- Center: view options, the 3D view with overlays, telemetry. -->
+<main id="center">
+  <div class="view-toolbar" role="toolbar" aria-label="View">
+    <div class="segmented view-mode" role="radiogroup" aria-label="View">
+      <label><input type="radio" name="view-mode" value="3d"> 3D</label>
+      <label><input type="radio" name="view-mode" value="inset" checked> 3D + 2D</label>
+      <label><input type="radio" name="view-mode" value="2d"> 2D</label>
     </div>
-    <p class="support-legend"><span class="ok">■</span> stable <span class="near">■</span> margin &lt; 10 mm or line <span class="out">■</span> CoM outside <span class="plan">┄●</span> CoM plan</p>
+    <label class="toggle"><input id="follow-camera" type="checkbox" checked> Follow robot</label>
+    <label class="toggle"><input id="show-support" type="checkbox" checked> Support / CoM</label>
+    <p class="support-legend"><span class="ok">Stable</span><span class="near">Margin &lt; 10 mm or line</span><span class="out">CoM outside</span><span class="plan">CoM plan</span></p>
+    <button id="reset-position" class="button" type="button">Reset position</button>
   </div>
-  <div id="hud" aria-label="Controller input">
-    <div class="hud-stick" id="hud-left"><span class="hud-ring"><i></i></span><b>walk</b></div>
-    <div class="hud-stick" id="hud-right"><span class="hud-ring"><i></i></span><b>turn</b></div>
-    <ul class="hud-keys">
-      <li><kbd data-key="r1">R1</kbd> body</li>
-      <li><kbd data-key="square">□</kbd> <span data-action="square"></span></li>
-      <li><kbd data-key="up">↑</kbd><kbd data-key="down">↓</kbd> height</li>
-      <li><kbd data-key="cross">✕</kbd> <span data-action="cross"></span></li>
-      <li><kbd data-key="triangle">△</kbd> <span data-action="triangle"></span></li>
-      <li><kbd data-key="circle">○</kbd> <span data-action="circle"></span></li>
-    </ul>
-    <p class="hud-source" id="hud-source"></p>
+  <div id="viewport">
+    <canvas id="c" aria-label="Trójwymiarowy podgląd robota"></canvas>
+    <canvas id="topview" aria-label="Widok z góry: wielokąt podparcia i rzut środka ciężkości"></canvas>
+    <div class="toast-stack">
+      <p id="status" role="status">Connecting...</p>
+      <p id="alert" class="warning" role="alert" title="Click to dismiss" hidden></p>
+    </div>
+    <div id="hud" aria-label="Controller input">
+      <div class="hud-stick" id="hud-left"><span class="hud-ring"><i></i></span><b>walk</b></div>
+      <div class="hud-stick" id="hud-right"><span class="hud-ring"><i></i></span><b>turn</b></div>
+      <ul class="hud-keys">
+        <li><kbd data-key="r1">R1</kbd> body</li>
+        <li><kbd data-key="square">□</kbd> <span data-action="square"></span></li>
+        <li><kbd data-key="up">↑</kbd><kbd data-key="down">↓</kbd> height</li>
+        <li><kbd data-key="cross">✕</kbd> <span data-action="cross"></span></li>
+        <li><kbd data-key="triangle">△</kbd> <span data-action="triangle"></span></li>
+        <li><kbd data-key="circle">○</kbd> <span data-action="circle"></span></li>
+      </ul>
+      <p class="hud-source" id="hud-source"></p>
+    </div>
   </div>
+  <!-- One line; the last fields drop out when the window is narrow (js/telemetry.js). -->
+  <dl id="telemetry" aria-label="Telemetry">
+    <div><dt>Gait</dt><dd id="tm-gait">—</dd></div>
+    <div><dt>Phase</dt><dd id="tm-phase">—</dd></div>
+    <div><dt>Step</dt><dd id="tm-step">—</dd></div>
+    <div><dt id="tm-margin-label">CoM margin</dt><dd id="tm-margin">—</dd></div>
+    <div><dt>Contact</dt><dd id="tm-contact"></dd></div>
+    <div><dt>Joint limits</dt><dd id="tm-limits">—</dd></div>
+    <div><dt>Height</dt><dd id="tm-height">—</dd></div>
+    <div><dt>Roll</dt><dd id="tm-roll">—</dd></div>
+    <div><dt>Pitch</dt><dd id="tm-pitch">—</dd></div>
+    <div><dt>Heading</dt><dd id="tm-heading">—</dd></div>
+    <div><dt>Position X</dt><dd id="tm-x">—</dd></div>
+    <div><dt>Position Y</dt><dd id="tm-y">—</dd></div>
+    <div><dt>Frame</dt><dd id="tm-frame">—</dd></div>
+  </dl>
 </main>
 
 <!-- Right: settings of the current mode. -->

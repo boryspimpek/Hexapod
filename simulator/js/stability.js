@@ -1,5 +1,5 @@
 // Stability readout: one number per moment, a chart over one gait cycle and stats.
-import {$, clamp, SUPPORT_COLORS, cssColor} from "./app.js";
+import {$, clamp, SUPPORT_COLORS, THEME} from "./app.js";
 
 // Gaits with two legs swinging together (trot): distance of the CoM from the
 // support line on 2 legs. Others (crawl): signed margin inside the triangle on
@@ -92,30 +92,30 @@ export function drawMarginChart() {
   const [lo, hi] = mode.range;
   const px = phase => left + phase * plotW;
   const py = mm => top + (hi - clamp(mm, lo, hi)) / (hi - lo) * plotH;
-  g.font = "10px Segoe UI, system-ui, sans-serif";
+  g.font = `11px ${THEME.mono}`;
   if (chartMode === "polygon") {
     // Area below zero = CoM outside the support triangle.
-    g.fillStyle = "rgba(255, 107, 87, 0.08)";
+    g.fillStyle = "rgba(236, 109, 91, 0.10)";
     g.fillRect(left, py(0), plotW, py(lo) - py(0));
   }
   // Recessive grid and axis labels.
-  g.lineWidth = 1; g.fillStyle = "#8a94a3";
+  g.lineWidth = 1; g.fillStyle = THEME.muted;
   g.textAlign = "right"; g.textBaseline = "middle";
   for (const mm of mode.ticks) {
-    g.strokeStyle = "#232a34";
+    g.strokeStyle = THEME.line;
     g.beginPath(); g.moveTo(left, py(mm)); g.lineTo(left + plotW, py(mm)); g.stroke();
     g.fillText(String(mm), left - 5, py(mm));
   }
   g.textAlign = "center"; g.textBaseline = "top";
   for (const phase of [0, 0.25, 0.5, 0.75, 1]) {
-    g.strokeStyle = "#232a34";
+    g.strokeStyle = THEME.line;
     g.beginPath(); g.moveTo(px(phase), top); g.lineTo(px(phase), top + plotH); g.stroke();
     g.fillText(String(phase), px(phase), top + plotH + 5);
   }
   const warning = (cycleSamples[0] || previousCycle[0])?.warning ?? 10;
   if (chartMode === "line") {
     // Gray bands: phases on 4 legs, where the plotted 0 means "supported".
-    g.fillStyle = "rgba(143, 163, 189, 0.10)";
+    g.fillStyle = "rgba(155, 160, 166, 0.14)";
     let run = null;
     for (const s of [...cycleSamples, null]) {
       if (s && s.legs >= 4) { run = run ? [run[0], s.phase] : [s.phase, s.phase]; continue; }
@@ -125,12 +125,12 @@ export function drawMarginChart() {
   }
   if (chartMode === "polygon") {
     // Reference lines: 0 (edge of the triangle) and the warning margin.
-    g.strokeStyle = cssColor(SUPPORT_COLORS.out);
+    g.strokeStyle = SUPPORT_COLORS.out;
     g.beginPath(); g.moveTo(left, py(0)); g.lineTo(left + plotW, py(0)); g.stroke();
-    g.strokeStyle = cssColor(SUPPORT_COLORS.near); g.setLineDash([4, 3]);
+    g.strokeStyle = SUPPORT_COLORS.near; g.setLineDash([4, 3]);
     g.beginPath(); g.moveTo(left, py(warning)); g.lineTo(left + plotW, py(warning)); g.stroke();
     g.setLineDash([]);
-    g.textAlign = "right"; g.textBaseline = "bottom"; g.fillStyle = "#8a94a3";
+    g.textAlign = "right"; g.textBaseline = "bottom"; g.fillStyle = THEME.muted;
     g.fillText(`${warning} mm`, left + plotW - 2, py(warning) - 1);
   }
   // Only the moments the metric describes; gaps where it has no value.
@@ -147,10 +147,10 @@ export function drawMarginChart() {
     }
     g.stroke();
   };
-  plot(cycleSamples, cssColor(SUPPORT_COLORS.ok), 2);
+  plot(cycleSamples, THEME.accent, 1.5);
   const latest = cycleSamples.at(-1);
   if (latest && visible(latest)) {
-    g.fillStyle = cssColor(SUPPORT_COLORS.ok); g.strokeStyle = "#161b23"; g.lineWidth = 2;
+    g.fillStyle = THEME.accent; g.strokeStyle = THEME.panel; g.lineWidth = 2;
     g.beginPath(); g.arc(px(latest.phase), py(mode.plotValue(latest)), 4, 0, 2 * Math.PI); g.fill(); g.stroke();
   }
   // Hover: crosshair + readout of the nearest sample of the current cycle.
@@ -160,20 +160,20 @@ export function drawMarginChart() {
                             ? s : best), null);
     const sample = nearest(cycleSamples);
     const x = px(chartHover);
-    g.strokeStyle = "#8a94a3"; g.lineWidth = 1;
+    g.strokeStyle = THEME.muted; g.lineWidth = 1;
     g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + plotH); g.stroke();
     let text = `phase ${chartHover.toFixed(2)} · 4 legs or no data`;
     if (sample) {
-      g.fillStyle = "#e4e8ee"; g.strokeStyle = "#161b23"; g.lineWidth = 2;
+      g.fillStyle = THEME.text; g.strokeStyle = THEME.panel; g.lineWidth = 2;
       g.beginPath(); g.arc(px(sample.phase), py(mode.plotValue(sample)), 4, 0, 2 * Math.PI); g.fill(); g.stroke();
       text = sample.legs >= 4 ? `phase ${sample.phase.toFixed(2)} · 4 legs, supported`
         : `phase ${sample.phase.toFixed(2)} · ${sample.value.toFixed(1)} mm · ${sample.legs} legs`;
     }
-    g.font = "11px Segoe UI, system-ui, sans-serif";
+    g.font = `12px ${THEME.sans}`;
     const boxW = g.measureText(text).width + 12;
     const boxX = clamp(x - boxW / 2, left, left + plotW - boxW);
-    g.fillStyle = "rgba(14, 17, 22, 0.92)"; g.fillRect(boxX, top, boxW, 18);
-    g.fillStyle = "#e4e8ee"; g.textAlign = "left"; g.textBaseline = "middle";
+    g.fillStyle = THEME.background; g.fillRect(boxX, top, boxW, 18);
+    g.fillStyle = THEME.text; g.textAlign = "left"; g.textBaseline = "middle";
     g.fillText(text, boxX + 6, top + 9);
   }
   g.textAlign = "left"; g.textBaseline = "alphabetic";

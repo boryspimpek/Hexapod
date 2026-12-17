@@ -93,6 +93,20 @@ class BodySupportTests(unittest.TestCase):
                 self.assertEqual(len(frame["support"]["body"]), 4)
                 self.assertEqual(frame["support"]["feet"], [])
 
+    def test_feet_at_the_height_of_the_belly_touch_together_with_it(self):
+        # Like the saved "zero": the feet are the undersides of the rubber, not the tibia ends.
+        frame = self.frame(cfg.z_height + cfg.BODY_BOTTOM_BELOW_COXA)
+        self.assertAlmostEqual(frame["ground"], -cfg.BODY_BOTTOM_BELOW_COXA)
+        self.assertEqual(len(frame["support"]["body"]), 4)
+        self.assertEqual(sorted(frame["support"]["feet"]), ["lf", "lr", "rf", "rr"])
+
+    def test_height_is_the_distance_from_the_coxa_axes_to_the_floor(self):
+        support = simulator.simulate({"z_height": -50})["support"]
+        self.assertAlmostEqual(support["com"][2] - support["com_ground"][2], 50)
+        # Angles that put the ends of the tibiae 50 mm below the axes: the rubber is lower.
+        foot = simulator.joint_points("lf", (90, 124.4, 95.38))[3]
+        self.assertAlmostEqual(foot[2], -50 - cfg.FOOT_HEIGHT, delta=.05)
+
     def test_standing_robot_does_not_touch_with_the_body(self):
         frame = self.frame(0)
         self.assertEqual(frame["support"]["body"], [])
@@ -153,15 +167,22 @@ class DriveBodySupportTests(unittest.TestCase):
                                                 "z_height": height, "contacts": contacts})
                     contacts = frame["contacts"]
                     tilt = frame["body_rotation"][:2]
-                    corners = [pose_point(p, frame["body_offset"], *tilt)[2]
-                               for p in simulator.body_bottom_corners().values()]
+                    angles = {name: list(leg["geometric_angles"].values())
+                              for name, leg in frame["legs"].items()}
+                    bottom = [pose_point(p, frame["body_offset"], *tilt)[2]
+                              for p in simulator.underside(angles).values()]
                     feet = [leg["points"][3][2] for leg in frame["legs"].values()]
-                    self.assertGreaterEqual(min(corners + feet), frame["ground"] - 1e-6)
+                    self.assertGreaterEqual(min(bottom + feet), frame["ground"] - 1e-6)
                     now = (*tilt, frame["ground"])
                     if previous is not None:
                         for a, b in zip(previous, now):
                             self.assertLess(abs(a - b), 1.5, (height, roll, step))
                     previous = now
+
+    def test_tilted_robot_touches_with_a_coxa_first(self):
+        frame = simulator.simulate({"r1": True, "x": 1, "z_height": -35})
+        self.assertIn("coxa_rf", frame["support"]["body"])
+        self.assertFalse({"body_fr", "body_rr"} & set(frame["support"]["body"]))
 
     def test_legs_do_not_push_a_lying_robot(self):
         walking = self.walk(75, x=1)
@@ -169,7 +190,7 @@ class DriveBodySupportTests(unittest.TestCase):
         for gait in ("trot", "crawl"):
             # The body stays where it lies, also when the planner "shifts" it.
             places = [[p + o for p, o in zip(frame["odometry"]["position"], frame["body_offset"])]
-                      for frame in self.walk(150, x=1, right_x=.5, z_height=0, gait=gait,
+                      for frame in self.walk(150, x=1, right_x=.5, z_height=-15, gait=gait,
                                              requested_gait=gait)]
             for place in places:
                 self.assertAlmostEqual(place[0], places[0][0])

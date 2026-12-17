@@ -1,5 +1,6 @@
-// Three.js scene: robot model, support polygon / CoM overlay and the orbit camera.
-import {$, clamp, LEG_NAMES, SUPPORT_COLORS} from "./app.js";
+// Three.js scene: ground, robot, support polygon / CoM overlay and the orbit camera.
+import {$, clamp, LEG_NAMES, SUPPORT_COLORS, THEME} from "./app.js";
+import {createRobotModel} from "./robot-model.js";
 
 export const canvas = $("c");
 const viewport = $("viewport");
@@ -8,64 +9,67 @@ const showSupport = $("show-support");
 
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.autoClear = false;  // the axes in the corner are drawn over the scene
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0e1116);
-scene.fog = new THREE.Fog(0x0e1116, 700, 1400);
+scene.background = new THREE.Color(THEME.scene);
+scene.fog = new THREE.Fog(THEME.scene, 700, 1400);  // range follows the zoom (renderScene)
 
-const camera = new THREE.PerspectiveCamera(45, 1, 1, 3000);
+const camera = new THREE.PerspectiveCamera(32, 1, 5, 6000);
 camera.up.set(0, 0, 1);
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-
-const sun = new THREE.DirectionalLight(0xffffff, 0.8);
-sun.position.set(200, -300, 500);
-scene.add(sun);
+const sky = new THREE.HemisphereLight(0xffffff, 0x6a6d70, 0.6);
+sky.position.set(0, 0, 1);
+scene.add(sky);
+const sun = new THREE.DirectionalLight(0xffffff, 0.48);
+const SUN_OFFSET = [180, -260, 620];
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.6;
+Object.assign(sun.shadow.camera, {left: -360, right: 360, top: 360, bottom: -360, near: 100, far: 1300});
+scene.add(sun, sun.target);
 
 const robotRoot = new THREE.Group();
 const robotModel = new THREE.Group();
 robotRoot.add(robotModel);
 scene.add(robotRoot);
-const grid = new THREE.GridHelper(4000, 80, 0x262d38, 0x262d38);
-grid.rotation.x = Math.PI / 2;
-scene.add(grid);
-const originMarker = new THREE.AxesHelper(100);
+// Ground: lines every 50 mm, stronger every 250 mm, and the shadow of the robot (it shows
+// how high a lifted foot is).
+const MAJOR = 250;
+const ground = new THREE.Group();
+const lattice = (step, color, z) => {
+  const lines = new THREE.GridHelper(MAJOR * 16, MAJOR * 16 / step, color, color);
+  lines.rotation.x = Math.PI / 2;
+  lines.position.z = z;
+  return lines;
+};
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(MAJOR * 16, MAJOR * 16),
+  new THREE.ShadowMaterial({opacity: 0.26, depthWrite: false}));
+shadow.position.z = -0.4;
+shadow.receiveShadow = true;
+ground.add(shadow, lattice(50, THEME.grid, -0.2), lattice(MAJOR, THEME.gridMajor, 0));
+scene.add(ground);
+// Where the robot started: a cross on the ground.
+const lineSegments = (points, color) => new THREE.LineSegments(
+  new THREE.BufferGeometry().setFromPoints(points.map(p => new THREE.Vector3(...p))),
+  new THREE.LineBasicMaterial({color}));
+const originMarker = lineSegments([[-40, 0, 0.3], [40, 0, 0.3], [0, -40, 0.3], [0, 40, 0.3]], THEME.muted);
 scene.add(originMarker);
 
-const bodyMaterial = new THREE.MeshStandardMaterial({color: 0x2b3441, roughness: 0.5, metalness: 0.3});
-const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), bodyMaterial);
-const nose = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-  new THREE.MeshStandardMaterial({color: 0x35d0ba}));
-robotModel.add(body, nose);
-
-const limbMaterials = [0x8fa3bd, 0x5f7794, 0xb9c6d8].map(color =>
-  new THREE.MeshStandardMaterial({color, roughness: 0.4, metalness: 0.4}));
-const jointGeometry = new THREE.SphereGeometry(1, 16, 12);
-const segmentGeometry = new THREE.CylinderGeometry(1, 1, 1, 12);
-const jointMaterial = new THREE.MeshStandardMaterial({color: 0xe4e8ee});
-const footMaterial = new THREE.MeshStandardMaterial({color: 0x35d0ba});
-const unreachableFootMaterial = new THREE.MeshStandardMaterial({color: 0xff6b57});
-
-const legs = Object.fromEntries(LEG_NAMES.map(name => [name, {name}]));
-Object.values(legs).forEach(leg => {
-  leg.segments = limbMaterials.map(material => {
-    const segment = new THREE.Mesh(segmentGeometry, material);
-    robotModel.add(segment);
-    return segment;
-  });
-  leg.joints = [0, 1, 2].map(() => {
-    const joint = new THREE.Mesh(jointGeometry, jointMaterial);
-    joint.scale.setScalar(7);
-    robotModel.add(joint);
-    return joint;
-  });
-  leg.footMesh = new THREE.Mesh(jointGeometry, footMaterial);
-  leg.footMesh.scale.setScalar(9);
-  robotModel.add(leg.footMesh);
-  // Requested foot position (IK target), as a wireframe ring around the foot.
-  leg.target = new THREE.Mesh(new THREE.SphereGeometry(11, 12, 8),
-    new THREE.MeshBasicMaterial({color: 0x35d0ba, wireframe: true}));
-  robotModel.add(leg.target);
-});
+const updateRobot = createRobotModel(robotModel);
+// Requested foot positions (IK targets): small crosses, apart from the foot when a servo
+// limit stops it. On the ground an arrowhead shows the way the robot faces.
+const targets = Object.fromEntries(LEG_NAMES.map(name => {
+  const target = lineSegments([[-9, 0, 0], [9, 0, 0], [0, -9, 0], [0, 9, 0], [0, 0, -9], [0, 0, 9]], THEME.accent);
+  robotModel.add(target);
+  return [name, target];
+}));
+const heading = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(
+  [[14, 0], [-8, 11], [-3, 0], [-8, -11]].map(p => new THREE.Vector2(...p)))),
+  new THREE.MeshBasicMaterial({color: THEME.accent, side: THREE.DoubleSide}));
+robotModel.add(heading);
 
 // Support polygon and CoM projection (drawn in robot frame, on the ground plane).
 const supportGroup = new THREE.Group();
@@ -82,8 +86,22 @@ const supportOutline = new THREE.LineLoop(supportOutlineGeometry,
   new THREE.LineBasicMaterial({...overlay, opacity: 0.9}));
 const supportLine = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8),
   new THREE.MeshBasicMaterial({...overlay, opacity: 0.8}));
-const comMarker = new THREE.Mesh(new THREE.SphereGeometry(7, 16, 12),
-  new THREE.MeshBasicMaterial({color: 0xffffff, depthTest: false, transparent: true}));
+// The usual drawing symbol of a center of mass: a circle with two black quarters.
+export function drawComSymbol(g, x, y, radius) {
+  g.beginPath(); g.arc(x, y, radius, 0, 2 * Math.PI); g.fillStyle = "#fff"; g.fill();
+  g.fillStyle = "#000";
+  for (const start of [0, Math.PI]) {
+    g.beginPath(); g.moveTo(x, y); g.arc(x, y, radius, start, start + Math.PI / 2); g.fill();
+  }
+  g.beginPath(); g.arc(x, y, radius, 0, 2 * Math.PI);
+  g.lineWidth = radius / 6; g.strokeStyle = "#000"; g.stroke();
+}
+const comTexture = document.createElement("canvas");
+comTexture.width = comTexture.height = 64;
+drawComSymbol(comTexture.getContext("2d"), 32, 32, 28);
+const comMarker = new THREE.Sprite(
+  new THREE.SpriteMaterial({map: new THREE.CanvasTexture(comTexture), depthTest: false, fog: false}));
+comMarker.scale.setScalar(17);
 const plumbGeometry = new THREE.BufferGeometry();
 plumbGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
 const plumbLine = new THREE.Line(plumbGeometry,
@@ -94,6 +112,23 @@ const comGroundMarker = new THREE.Mesh(new THREE.RingGeometry(6, 10, 24),
   .forEach((object, index) => { object.renderOrder = 10 + index; supportGroup.add(object); });
 
 const worldUp = new THREE.Vector3(0, 1, 0);
+
+// Axes of the world in the top-left corner: x forward at the start, y left, z up.
+const AXES_SIZE = 84;  // px
+const axesScene = new THREE.Scene();
+const axesCamera = new THREE.OrthographicCamera(-1.45, 1.45, 1.45, -1.45, 0, 10);
+axesCamera.up.set(0, 0, 1);
+[["X", "#e0705f", [1, 0, 0]], ["Y", "#78c07c", [0, 1, 0]], ["Z", "#7fa9e0", [0, 0, 1]]].forEach(([name, color, end]) => {
+  const text = document.createElement("canvas");
+  text.width = text.height = 64;
+  const g = text.getContext("2d");
+  g.font = "600 44px Segoe UI, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = color;
+  g.fillText(name, 32, 34);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(text)}));
+  label.position.set(...end).multiplyScalar(1.2);
+  label.scale.setScalar(0.55);
+  axesScene.add(lineSegments([[0, 0, 0], end], color), label);
+});
 
 function positionSegment(mesh, start, end, radius) {
   const direction = end.clone().sub(start);
@@ -106,7 +141,7 @@ function positionSegment(mesh, start, end, radius) {
 // Camera: left drag rotates, middle drag pans, the wheel zooms.
 let azimuth = -0.9;
 let elevation = 0.45;
-let cameraDistance = 720;  // the view sits between the side panels: start a bit farther
+let cameraDistance = 960;  // the view sits between the side panels: start a bit farther
 const cameraTarget = new THREE.Vector3(40, 0, -40);
 const panRight = new THREE.Vector3();
 const panUp = new THREE.Vector3();
@@ -155,7 +190,7 @@ canvas.addEventListener("pointermove", event => {
   previousPointerY = event.clientY;
 });
 canvas.addEventListener("wheel", event => {
-  cameraDistance = clamp(cameraDistance * (1 + event.deltaY * 0.001), 200, 1400);
+  cameraDistance = clamp(cameraDistance * (1 + event.deltaY * 0.001), 280, 2000);
   event.preventDefault();
 }, {passive: false});
 
@@ -195,30 +230,16 @@ export function drawRobot(frame) {
   }
   previousWorldPosition = [...position];
   // Snap by whole cells: the lattice stays fixed as the visible patch follows.
-  grid.position.x = Math.round(position[0] / 50) * 50;
-  grid.position.y = Math.round(position[1] / 50) * 50;
+  ground.position.set(...position.map(v => Math.round(v / MAJOR) * MAJOR), frame.ground);
   originMarker.position.z = frame.ground;
-  body.scale.set(...frame.body.size);
-  body.position.set(...frame.body.center);
-  // Ry(pitch) Rx(roll), matching the shared Python pose calculation.
-  const [roll, pitch] = frame.body_rotation.map(THREE.MathUtils.degToRad);
-  body.rotation.set(roll, pitch, 0, "YXZ");
-  nose.rotation.copy(body.rotation);
-  nose.scale.set(12, 30, 18); nose.position.set(...frame.body.nose);
-  grid.position.z = frame.ground;
-  Object.entries(frame.legs).forEach(([name, result]) => {
-    const leg = legs[name];
-    const points = result.points.map(p => new THREE.Vector3(...p));
-    for (let i = 0; i < 3; i++) {
-      positionSegment(leg.segments[i], points[i], points[i + 1], [6, 5.5, 4.5][i]);
-      leg.joints[i].position.copy(points[i]);
-    }
-    const limited = result.limited.some(Boolean);
-    leg.footMesh.position.copy(points[3]);
-    leg.footMesh.material = limited ? unreachableFootMaterial : footMaterial;
-    leg.target.position.set(...result.target_world);
-    leg.target.visible = frame.mode !== "servos";  // no IK target in the Pose mode
-  });
+  sun.target.position.set(...position, frame.ground);
+  sun.position.set(...SUN_OFFSET).add(sun.target.position);
+  updateRobot(frame);
+  heading.position.set(cx + frame.body.size[0] / 2 + 45, cy, frame.ground + 0.4);
+  for (const [name, leg] of Object.entries(frame.legs)) {
+    targets[name].position.set(...leg.target_world);
+    targets[name].visible = frame.mode !== "servos";  // no IK target in the Pose mode
+  }
   drawSupport(frame.support);
 }
 
@@ -247,12 +268,12 @@ function drawSupport(support) {
     supportOutlineGeometry.computeBoundingSphere();
   } else if (supportLine.visible) {
     positionSegment(supportLine, new THREE.Vector3(...vertices[0], ground),
-                    new THREE.Vector3(...vertices[1], ground), 2.5);
+                    new THREE.Vector3(...vertices[1], ground), 1.6);
   }
-  supportFill.material.color.setHex(color);
-  supportOutline.material.color.setHex(color);
-  supportLine.material.color.setHex(color);
-  comGroundMarker.material.color.setHex(color);
+  supportFill.material.color.set(color);
+  supportOutline.material.color.set(color);
+  supportLine.material.color.set(color);
+  comGroundMarker.material.color.set(color);
   comMarker.position.set(...support.com);
   comGroundMarker.position.set(support.com_ground[0], support.com_ground[1], ground + 0.1);
   plumbGeometry.attributes.position.setXYZ(0, ...support.com);
@@ -267,5 +288,15 @@ export function renderScene() {
     cameraTarget.y + cameraDistance * Math.cos(elevation) * Math.sin(azimuth),
     cameraTarget.z + cameraDistance * Math.sin(elevation));
   camera.lookAt(cameraTarget);
-  if (!canvas.hidden) renderer.render(scene, camera);
+  if (canvas.hidden) return;
+  scene.fog.near = cameraDistance * 1.2;
+  scene.fog.far = cameraDistance * 2.8;
+  renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
+  renderer.clear();
+  renderer.render(scene, camera);
+  axesCamera.position.copy(camera.position).sub(cameraTarget).setLength(5);
+  axesCamera.lookAt(0, 0, 0);
+  renderer.setViewport(8, canvas.clientHeight - AXES_SIZE - 8, AXES_SIZE, AXES_SIZE);
+  renderer.clearDepth();
+  renderer.render(axesScene, axesCamera);
 }
