@@ -10,6 +10,7 @@ from robot.gait import gait_settings, next_gait
 from robot.joystick import get_gait_button
 from robot import motion
 from robot.motion import calculate_frame, initial_state, step_limit, step_motion
+from robot.step_limits import StepLimits
 from simulator import simulate, world_point
 from tools.max_step import max_step
 
@@ -289,6 +290,33 @@ class GaitTests(unittest.TestCase):
         self.assertEqual(forward, 190)
         self.assertLess(sideways, 140)
         self.assertLess(turning, forward)
+
+    def test_unknown_step_limit_keeps_the_stride_until_it_is_ready(self):
+        kept = ("direction", "stride", "turn", "turn_stride")
+        state, _ = step_motion({**initial_state(), "gait": "crawl", "requested_gait": "crawl"}, 0, 0, .02)
+        with patch("robot.motion.find_longest_step", return_value=None):
+            waiting, _ = step_motion(state, 1, 0, .02)
+        self.assertEqual(waiting["ramp"], 0)  # a standing robot waits
+        for _ in range(60):
+            state, _ = step_motion(state, 1, 0, .02)
+        with patch("robot.motion.find_longest_step", return_value=None):
+            walking, _ = step_motion(state, 0, 1, .02, turn=1)
+            stopping, _ = step_motion(walking, 0, 0, .02)
+        self.assertEqual([walking[key] for key in kept], [state[key] for key in kept])
+        self.assertGreater(walking["phase"], state["phase"])
+        self.assertLess(stopping["ramp"], 1)  # releasing the sticks never waits
+        turned, _ = step_motion(walking, 0, 1, .02, turn=1)
+        self.assertNotEqual(turned["direction"], state["direction"])
+
+    def test_step_limits_from_processes_are_the_same(self):
+        stance = motion.reach_stance(cfg.step_height, cfg.z_height, cfg.x_offset_front,
+                                     cfg.y_offset_front, cfg.x_offset_rear, cfg.y_offset_rear)
+        limits = StepLimits([])
+        self.addCleanup(limits.close)
+        key = (90, 10, "trot", False, *stance)
+        self.assertIsNone(limits(*key))
+        limits.known[key].result(timeout=30)
+        self.assertLessEqual(abs(limits(*key) - motion.longest_step(*key)), 5)
 
     def test_sudden_stick_changes_do_not_jump_the_servos(self):
         for before, after in (((1, 0, 0), (0, 1, 0)), ((0, 1, 0), (0, -1, 0)),

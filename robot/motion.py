@@ -211,16 +211,32 @@ def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
     return longest
 
 
-def step_limit(direction, turn_angle, gait, reverse, *stance):
-    """longest_step() dla dowolnego kierunku; skręt i postawa zaokrąglone w trudniejszą stronę."""
-    def outward(value, grid):
-        return value and math.copysign(math.ceil(abs(value) / grid - 1e-9) * grid, value)
+# Skąd step_limit() bierze wyniki. Symulator podstawia tu StepLimits (step_limits.py), które
+# liczy w osobnych procesach i zwraca None, dopóki wynik nie jest gotowy.
+find_longest_step = longest_step
 
+
+def _outward(value, grid):
+    return value and math.copysign(math.ceil(abs(value) / grid - 1e-9) * grid, value)
+
+
+def reach_stance(*stance):
+    """Postawa dla longest_step(), zaokrąglona w trudniejszą stronę co 5 mm."""
+    return tuple(_outward(value, 5) for value in stance)
+
+
+def step_limit(direction, turn_angle, gait, reverse, *stance):
+    """longest_step() dla dowolnego kierunku; skręt i postawa zaokrąglone w trudniejszą stronę.
+
+    None: wynik jeszcze się liczy (find_longest_step).
+    """
     angle = round(math.degrees(math.atan2(direction[1], direction[0])), 3) / REACH_ANGLES
     before, part = math.floor(angle), angle % 1
-    lengths = [longest_step(side * REACH_ANGLES % 360, outward(turn_angle, REACH_TURNS), gait, reverse,
-                            *(outward(value, 5) for value in stance))
+    lengths = [find_longest_step(side * REACH_ANGLES % 360, _outward(turn_angle, REACH_TURNS),
+                                 gait, reverse, *reach_stance(*stance))
                for side in ((before, before + 1) if part else (before,))]
+    if None in lengths:
+        return None
     return lengths[0] + (lengths[-1] - lengths[0]) * part
 
 
@@ -278,7 +294,8 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
     fazę następnego kroku. Przy hamowaniu zachowujemy ostatni kierunek,
     długość kroku ("stride") i kąt skrętu na cykl ("turn_stride").
     step_length to górna granica: krok skraca się sam, gdy w tym kierunku
-    (i przy tym skręcie) noga nie sięga.
+    (i przy tym skręcie) noga nie sięga. Dopóki ta granica się liczy (step_limit
+    zwraca None), robot idzie dalej poprzednim krokiem, a stojący jeszcze stoi.
     Zmiana gaitu lub kolejności nóg (przód/tył, "mirror_backward") najpierw
     wygasza rampę do zera, a dopiero potem rusza z nowym ustawieniem.
     """
@@ -322,22 +339,28 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
                                      max_turn_step_angle)
 
     def within_reach(length):
-        """Krok skrócony do zasięgu nóg w bieżącym kierunku i przy bieżącym skręcie."""
+        """Krok skrócony do zasięgu nóg w bieżącym kierunku i przy bieżącym skręcie.
+
+        None, gdy ten zasięg jeszcze się liczy.
+        """
         if not running or not any(direction):
             return length
         reach = step_limit(direction, active_turn * active_turn_step_angle, active_gait, reverse,
                            cfg.step_height if step_height is None else step_height,
                            cfg.z_height if z_height is None else z_height,
                            x_offset_front, y_offset_front, x_offset_rear, y_offset_rear)
+        if reach is None:
+            return None
         # Korpus wracający z przesunięcia lub pochylenia (R1) zabiera nogom zasięg.
         reach -= 2 * math.hypot(body_x, body_y) + 4 * (abs(body_roll) + abs(body_pitch))
         return min(length, max(reach, cfg.MIN_STEP_LENGTH))
 
     active_step_length = within_reach(active_step_length)
+    waiting = active_step_length is None
     # While walking, the stride (length and direction together, as a vector) and the turn
     # change at a limited rate: any change also moves the stance feet (trajectory =
     # function of phase, stride and turn).
-    if state["ramp"] > 0 and state.get("stride") is not None:
+    if not waiting and state["ramp"] > 0 and state.get("stride") is not None:
         previous = [state["stride"] * part for part in state["direction"]]
         wanted = [active_step_length * part for part in direction]
         gap, step = math.dist(previous, wanted), cfg.STRIDE_RATE * elapsed
@@ -351,7 +374,14 @@ def step_motion(state, x, y, elapsed, *, trot_gait_speed=None,
         if abs(gap) > step:
             angle = previous + math.copysign(step, gap)
             active_turn, active_turn_step_angle = math.copysign(1.0, angle), abs(angle)
-    active_step_length = within_reach(active_step_length)
+    if not waiting:
+        active_step_length = within_reach(active_step_length)
+    if active_step_length is None:
+        ramp = ramp if state["ramp"] > 0 else 0.0
+        direction, active_turn = tuple(state["direction"]), state.get("turn", 0.0)
+        active_step_length = min(state.get("stride", max_step_length), max_step_length)
+        active_turn_step_angle = min(state.get("turn_stride", max_turn_step_angle),
+                                     max_turn_step_angle)
 
     def frame_at(sample_phase):
         return calculate_frame(sample_phase, ramp, direction,

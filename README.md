@@ -260,8 +260,10 @@ The **Stance** and **Gait** cards let you adjust `trot_gait_speed` and `crawl_ga
 `step_length`, `step_height`, `turn_step_angle`, and `z_height` live.
 `z_height` sets a shared baseline. `step_length` is the longest step: where a leg cannot
 reach that far (mostly sideways and while turning), the robot shortens it by itself, and
-**Step** under the view shows the one in use. Pointing at a slider's label shows its name in
-`robot/config.py`.
+**Step** under the view shows the one in use. Helper processes (`robot/step_limits.py`) work
+out how far the legs reach, the saved stances in advance; in a new stance the robot may start
+or change direction about 0.1 s later, until the result is ready. Pointing at a slider's label
+shows its name in `robot/config.py`.
 **Reset gait** brings gait speeds, `step_length` and `step_height` back to the config,
 while the selected gait and the stance stay.
 The simulator has two foot-offset sliders: `x_offset_front` mirrors its value

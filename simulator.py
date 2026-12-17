@@ -10,7 +10,6 @@ Parametry chodu można zmieniać na żywo w panelu symulatora.
 Model pokazuje kinematykę bez fizyki i kolizji."""
 
 import argparse
-import itertools
 import json
 import math
 import sys
@@ -21,8 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 from robot import config as cfg
 from robot.kinematics import forward_kinematics
-from robot.motion import (smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES,
-                          REACH_TURNS)
+from robot.motion import smooth_toward, step_motion, JOINT_NAMES
 from robot.body import body_center, pose_point
 from robot.odometry import BODY_CORNERS, read_odometry, advance_odometry, move_body
 from robot.gait import gait_settings, next_gait
@@ -34,6 +32,8 @@ from robot.pose_hold import (MAX_STEPS, advance_hold, body_shift, is_busy, is_st
 from robot.servo_driver import (ServoDriver, command_feet, command_to_geometric, servo_specs,
                                 start_legs)
 from robot.servos import correct_angle
+from robot.step_limits import StepLimits
+from robot import motion
 from robot import stances as stance_library
 from robot import poses as pose_library
 
@@ -633,26 +633,7 @@ class Server(ThreadingHTTPServer):
 def save_stance(data):
     """Suwaki z przeglądarki jako postawa "name"; zwraca wszystkie postawy."""
     read_parameters(data)  # zakresy suwaków
-    stances = stance_library.save_stance(data.get("name"), data)
-    threading.Thread(target=prepare_step_limits, args=([stances[data["name"]]],), daemon=True).start()
-    return stances
-
-
-def prepare_step_limits(stances):
-    """Longest steps in these stances, so the first move in a direction does not wait.
-
-    Walking straight first, then with a turn (about 15 s for each stance).
-    """
-    turns = [0]
-    for turn in range(REACH_TURNS, math.ceil(cfg.turn_step_angle) + REACH_TURNS, REACH_TURNS):
-        turns += [turn, -turn]
-    for turn, stance in itertools.product(turns, stances):
-        x, y, z = stance["x_offset_front"], stance["y_offset_front"], stance["z_height"]
-        for gait, settings in cfg.GAITS.items():
-            for reverse in (False, True) if settings.get("mirror_backward") else (False,):
-                for angle in range(0, 360, REACH_ANGLES):
-                    direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-                    step_limit(direction, turn, gait, reverse, cfg.step_height, z, x, y, -x, y)
+    return stance_library.save_stance(data.get("name"), data)
 
 
 if __name__ == "__main__":
@@ -666,10 +647,10 @@ if __name__ == "__main__":
              for driver in (SERVO_DRIVER, LIVE_DRIVE)]
     for loop in loops:
         loop.start()
-    sys.setswitchinterval(0.0005)  # the calculation below must not hold up the page and the robot
+    sys.setswitchinterval(0.0005)  # a request from the page must not hold up the robot
     stances = stance_library.load_stances()  # Normal first, the page opens with it
-    threading.Thread(target=prepare_step_limits, daemon=True, args=(
-        [stances["normal"]] + [stance for name, stance in stances.items() if name != "normal"],)).start()
+    motion.find_longest_step = step_limits = StepLimits(
+        [stances["normal"]] + [stance for name, stance in stances.items() if name != "normal"])
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()
@@ -680,5 +661,6 @@ if __name__ == "__main__":
         stop.set()
         for loop in loops:
             loop.join(1.0)
+        step_limits.close()
         SERVO_DRIVER.close()
         server.server_close()
