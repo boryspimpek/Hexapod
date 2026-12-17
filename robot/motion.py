@@ -139,6 +139,8 @@ def next_phase(phase, ramp, elapsed, *, gait, trot_gait_speed=None,
 LONGEST_STEP = 200  # dalej nie szukamy [mm]
 REACH_SAMPLES = 60  # klatek cyklu do sprawdzenia, czy krok mieści się w zasięgu nóg
 REACH_ANGLES = 15  # co tyle stopni kierunku liczymy najdłuższy krok; pomiędzy interpolacja
+REACH_TURNS = 10  # skręt zaokrąglany w górę do wielokrotności [° na cykl]
+_last_longest = {}  # (gait, reverse) -> ostatni wynik longest_step(), początek następnego szukania
 
 
 @functools.lru_cache(maxsize=4096)
@@ -168,12 +170,39 @@ def longest_step(angle, turn_angle, gait, reverse, step_height, z_height,
         except ValueError:
             return False
 
-    good, bad = 20, LONGEST_STEP + 5
-    within_limits = reaches(good, True)
-    while bad - good > 5:
-        middle = (good + bad) // 10 * 5
-        good, bad = (middle, bad) if reaches(middle, within_limits) else (good, middle)
-    return good
+    def search(within_limits):
+        """Najdłuższy dobry krok; None, gdy nawet 20 mm jest za długie.
+
+        Od ostatniego wyniku coraz większymi odstępami, potem połowienie: sąsiednie
+        kierunki i skręty mają podobne wyniki, więc wystarcza kilka sprawdzeń.
+        """
+        start, step = _last_longest.get((gait, reverse), LONGEST_STEP // 2), 5
+        if reaches(start, within_limits):
+            good, bad = start, LONGEST_STEP + 5
+            while good < LONGEST_STEP:
+                longer = min(LONGEST_STEP, good + step)
+                if not reaches(longer, within_limits):
+                    bad = longer
+                    break
+                good, step = longer, 2 * step
+        else:
+            good, bad = None, start
+            while good is None:
+                if bad <= 20:
+                    return None
+                shorter = max(20, bad - step)
+                if reaches(shorter, within_limits):
+                    good = shorter
+                else:
+                    bad, step = shorter, 2 * step
+        while bad - good > 5:
+            middle = (good + bad) // 10 * 5
+            good, bad = (middle, bad) if reaches(middle, within_limits) else (good, middle)
+        return good
+
+    longest = search(True) or search(False) or 20
+    _last_longest[gait, reverse] = longest
+    return longest
 
 
 def step_limit(direction, turn_angle, gait, reverse, *stance):
@@ -183,7 +212,7 @@ def step_limit(direction, turn_angle, gait, reverse, *stance):
 
     angle = round(math.degrees(math.atan2(direction[1], direction[0])), 3) / REACH_ANGLES
     before, part = math.floor(angle), angle % 1
-    lengths = [longest_step(side * REACH_ANGLES % 360, outward(turn_angle, 10), gait, reverse,
+    lengths = [longest_step(side * REACH_ANGLES % 360, outward(turn_angle, REACH_TURNS), gait, reverse,
                             *(outward(value, 5) for value in stance))
                for side in ((before, before + 1) if part else (before,))]
     return lengths[0] + (lengths[-1] - lengths[0]) * part

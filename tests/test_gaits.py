@@ -8,6 +8,7 @@ from robot import config as cfg
 from robot.body import body_center
 from robot.gait import gait_settings, next_gait
 from robot.joystick import get_gait_button
+from robot import motion
 from robot.motion import calculate_frame, initial_state, step_limit, step_motion
 from simulator import simulate, world_point
 from tools.max_step import max_step
@@ -256,6 +257,22 @@ class GaitTests(unittest.TestCase):
             limit = step_limit(direction, 0, gait, angle > 108, height, z, x, y, -x, y)
             with self.subTest(gait=gait, angle=angle):
                 self.assertLess(abs(min(longest, 200) - limit), 6)
+
+    def test_longest_step_does_not_depend_on_where_the_search_starts(self):
+        stance = (cfg.step_height, cfg.z_height, cfg.x_offset_front, cfg.y_offset_front,
+                  cfg.x_offset_rear, cfg.y_offset_rear)
+        for gait, angle, turn in (("crawl", 0, 0), ("crawl", 90, 0), ("crawl", 60, 30), ("trot", 75, 0)):
+            direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+            found = []
+            for start in (20, 100, 200):
+                motion.longest_step.cache_clear()
+                motion._last_longest[gait, False] = start
+                found.append(motion.longest_step(angle, turn, gait, False, *stance))
+                for i in range(200):  # raises ValueError when a leg does not reach
+                    calculate_frame(i / 200, 1, direction, step_length=found[-1], turn=turn,
+                                    turn_step_angle=1, gait=gait)
+            with self.subTest(gait=gait, angle=angle, turn=turn):
+                self.assertLessEqual(max(found) - min(found), 5)
 
     def test_longest_step_never_goes_out_of_reach(self):
         walk = {"gait": "crawl", "requested_gait": "crawl"}

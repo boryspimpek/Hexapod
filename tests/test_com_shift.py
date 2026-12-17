@@ -3,8 +3,8 @@ import math
 import unittest
 from unittest.mock import patch
 
-from robot import config as cfg
-from robot.com_planner import feasible_region, project
+from robot import com_planner, config as cfg
+from robot.com_planner import _projector, feasible_region, project
 from robot.gait import gait_settings, swing_windows
 from robot.motion import calculate_frame, initial_state, step_motion
 from simulator import simulate
@@ -40,6 +40,30 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(project((5, 5), square), (5, 5))
         self.assertEqual(project((20, 5), square), (10, 5))
         self.assertEqual(project((5, 7), [(0, 0), (10, 0)]), (5, 0))
+
+    def test_projection_stays_in_polygon_and_circle(self):
+        """Rzut na część wspólną wielokąta i koła: nie gorszy niż najlepszy punkt gęstej siatki."""
+        limit = 50
+        for polygon in ([(-20, -30), (90, -10), (30, 70)],     # okrąg przecina krawędzie
+                        [(30, -80), (80, -80), (80, 80), (30, 80)],  # zostaje wycinek koła
+                        [(-9, -9), (9, -9), (9, 9), (-9, 9)],  # cały w kole
+                        [(-99, -99), (99, -99), (99, 99), (-99, 99)]):  # koło w środku
+            def inside(p, slack=0.0):
+                return math.hypot(*p) <= limit + slack and all(
+                    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -slack * 200
+                    for a, b in zip(polygon, polygon[1:] + polygon[:1]))
+            grid = [(x, y) for x in range(-50, 51) for y in range(-50, 51) if inside((x, y))]
+            run = _projector(polygon, limit)
+            for point in ((0, 0), (40, 5), (70, 60), (-80, 20), (10, -90), (60, -60), (5, 200)):
+                with self.subTest(polygon=polygon, point=point):
+                    found = run(point)
+                    self.assertTrue(inside(found, 1e-6), found)
+                    best = min(math.dist(point, p) for p in grid)
+                    self.assertLessEqual(math.dist(point, found), best + 1e-6)
+                    self.assertGreater(math.dist(point, found), best - 1.5)  # oczko siatki
+        # Koło nie dosięga wielokąta: liczy się sam wielokąt.
+        self.assertEqual(_projector([(60, -10), (80, -10), (80, 10), (60, 10)], limit)((0, 0)),
+                         (60, 0))
 
     def test_swing_windows_group_trot_pairs_and_require_full_support(self):
         trot = swing_windows(gait_settings("trot"))
@@ -89,6 +113,19 @@ class ComShiftTests(unittest.TestCase):
                     self.assertLess(math.dist(shift, previous), 1.0, (gait, turn, i))
                     self.assertLessEqual(math.hypot(*shift[:2]), cfg.COM_SHIFT_MAX + 1e-9)
                     previous = shift
+
+    def test_crawl_shift_does_not_depend_on_previous_plans(self):
+        """Start obliczeń od planu innego kroku daje to samo co liczenie od zera."""
+        def cycle(direction, turn, length):
+            com_planner._layout_cache.clear()
+            return [calculate_frame(i / 40, 1, direction, gait="crawl", turn=turn,
+                                    step_length=length)["com_shift"] for i in range(40)]
+        for direction, turn, length in (((1, 0), 0, 150), ((0, 1), 0, 100), ((.8, .6), .5, 80)):
+            com_planner._warm_start.clear()
+            fresh = cycle(direction, turn, length)
+            cycle((-direction[1], direction[0]), -turn, 60)
+            for a, b in zip(fresh, cycle(direction, turn, length)):
+                self.assertLess(math.dist(a, b), 1.5, (direction, turn, length))
 
     def test_crawl_body_keeps_moving_during_swing(self):
         """Crawl: korpus nie stoi w oknie unoszenia, a przyspieszenie jest małe.

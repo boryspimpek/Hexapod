@@ -145,9 +145,8 @@ GAP_PIECES = 2             # pododcinki przerwy z podparciem na wszystkich nogac
 CENTER_PULL = 0.5          # wewnętrzna waga odchylenia od środka (regularyzacja)
 SMOOTH_VELOCITY = 10.0     # waga ∫|v|^2 (ogranicza przestrzelenie poza potrzebę)
 SMOOTH_SWEEPS = 300        # maks. liczba przebiegów rzutowanego Gauss-Seidla
-SMOOTH_TOLERANCE = 1e-3    # [mm] koniec, gdy żaden punkt nie ruszył się bardziej
-SMOOTH_OVERRELAX = 1.6     # nadrelaksacja (0 < w < 2) przyspiesza zbieżność
-DISK_SIDES = 24            # wielokąt wpisany w okrąg COM_SHIFT_MAX
+SMOOTH_TOLERANCE = 5e-3    # [mm] koniec, gdy żaden punkt nie ruszył się bardziej
+SMOOTH_OVERRELAX = 1.8     # nadrelaksacja (0 < w < 2) przyspiesza zbieżność
 _POSITION_GRAM = ((20, 10, 4, 1), (10, 12, 9, 4), (4, 9, 12, 10), (1, 4, 10, 20))
 _VELOCITY_GRAM = ((6, 3, 1), (3, 4, 3), (1, 3, 6))
 _warm_start = {}    # struktura odcinków -> ostatnie rozwiązanie (start obliczeń)
@@ -232,22 +231,40 @@ def _quadratic_form(durations, pull, velocity):
     return matrix
 
 
-def _projector(region):
-    """Szybki rzut na wielokąt wypukły CCW (krawędzie liczone raz).
+def _within_limit(region, limit):
+    """Czy koło o promieniu limit (środek w zerze) dosięga wielokąta."""
+    return math.hypot(*project((0.0, 0.0), region)) <= limit
 
-    Najbliższy punkt brzegu dla punktu na zewnątrz leży na krawędzi, której
-    półpłaszczyznę punkt narusza, więc sprawdzamy tylko te krawędzie.
+
+def _projector(region, limit):
+    """Szybki rzut na część wspólną wielokąta wypukłego CCW i koła |p| <= limit.
+
+    Krawędzie i ich przecięcia z okręgiem liczymy raz. Gdy rzut na wielokąt
+    wypada poza kołem, wynikiem jest rzut na koło, a gdy ten wypada poza
+    wielokątem, najbliższe przecięcie krawędzi z okręgiem. Gdy koło nie dosięga
+    wielokąta, liczy się sam wielokąt.
     """
     if len(region) < 3:
         return lambda point: project(point, region)
-    edges = []
+    edges, corners = [], []
     for a, b in zip(region, region[1:] + region[:1]):
         dx, dy = b[0] - a[0], b[1] - a[1]
         length_sq = dx * dx + dy * dy
-        if length_sq > 1e-18:
-            edges.append((a[0], a[1], dx, dy, length_sq))
+        if length_sq <= 1e-18:
+            continue
+        edges.append((a[0], a[1], dx, dy, length_sq))
+        along = a[0] * dx + a[1] * dy
+        root = along * along - length_sq * (a[0] * a[0] + a[1] * a[1] - limit * limit)
+        if root > 0:
+            root = math.sqrt(root)
+            corners += [(a[0] + t * dx, a[1] + t * dy)
+                        for t in ((-along - root) / length_sq, (-along + root) / length_sq)
+                        if 0 <= t <= 1]
+    limit_sq = limit * limit * (1 + 1e-12)
 
-    def run(point):
+    def on_polygon(point):
+        # Najbliższy punkt brzegu dla punktu na zewnątrz leży na krawędzi, której
+        # półpłaszczyznę punkt narusza, więc sprawdzamy tylko te krawędzie.
         px, py = point
         best, best_distance = None, math.inf
         for ax, ay, dx, dy, length_sq in edges:
@@ -262,14 +279,26 @@ def _projector(region):
                 best, best_distance = (qx, qy), distance
         return point if best is None else best
 
+    def run(point):
+        nearest = on_polygon(point)
+        if nearest[0] * nearest[0] + nearest[1] * nearest[1] <= limit_sq:
+            return nearest
+        on_circle = _limit(point, limit)
+        if all(dx * (on_circle[1] - ay) - dy * (on_circle[0] - ax) >= -1e-9
+               for ax, ay, dx, dy, _ in edges):
+            return on_circle
+        if not corners:
+            return nearest
+        return min(corners, key=lambda c: (c[0] - point[0]) ** 2 + (c[1] - point[1]) ** 2)
+
     return run
 
 
-def _solve_smooth(durations, regions, start, pull, velocity):
-    """Rzutowany Gauss-Seidel: każdy punkt P1/P2 w swoim wielokącie.
+def _solve_smooth(durations, projectors, start, pull, velocity):
+    """Rzutowany Gauss-Seidel: każdy punkt P1/P2 w swoim obszarze (_projector).
 
     Koszt dla jednego punktu (przy pozostałych stałych) to h|X|^2 + g·X,
-    jednakowo w x i y, więc jego minimum w wielokącie to rzut -g/2h.
+    jednakowo w x i y, więc jego minimum w obszarze to rzut -g/2h.
     """
     structure = (tuple(durations), pull, velocity)
     if structure not in _matrix_cache:
@@ -277,8 +306,7 @@ def _solve_smooth(durations, regions, start, pull, velocity):
             _matrix_cache.clear()
         _matrix_cache[structure] = _quadratic_form(durations, pull, velocity)
     matrix = _matrix_cache[structure]
-    size = len(regions)
-    projectors = [_projector(region) for region in regions]
+    size = len(projectors)
     diagonal = [matrix[i, i] for i in range(size)]
     neighbours = [[] for _ in range(size)]
     for (i, j), m in matrix.items():
@@ -308,28 +336,30 @@ def _smooth_curve(pieces, center, pull, velocity, limit):
     pieces: kolejne w czasie odcinki cyklu {"start", "duration", "region"
     (obszar dopuszczalny CoM, osie robota), "guess" (przesunięcie na start)}.
     Punkty P1/P2 odcinka k leżą w części wspólnej jego obszaru z obszarem
-    sąsiada, więc punkt styku J (między nimi) leży w obu obszarach.
+    sąsiada, więc punkt styku J (między nimi) leży w obu obszarach. Przesunięcie
+    ogranicza koło o promieniu limit; obszaru, którego nie dosięga, nie przycina.
     """
-    disk = [(limit * math.cos(2 * math.pi * k / DISK_SIDES),
-             limit * math.sin(2 * math.pi * k / DISK_SIDES)) for k in range(DISK_SIDES)]
-    shifted = []
-    for piece in pieces:
-        area = _translate(piece["region"], -center[0], -center[1])
-        shifted.append(_clip_region(area, disk) or area if len(area) >= 3 else area)
-    count = len(pieces)
+    shifted = [_translate(piece["region"], -center[0], -center[1]) for piece in pieces]
+    reached = [_within_limit(area, limit) for area in shifted]
 
-    def allowed(k, other):
-        return _clip_region(shifted[k], shifted[other % count]) or shifted[k]
+    def shared(k, other):
+        """Część wspólna odcinków k i other; None: każdy zostaje przy swoim obszarze."""
+        region = _clip_region(shifted[k], shifted[other])
+        if region and (reached[k] or reached[other]) and not _within_limit(region, limit):
+            return None
+        return region
 
-    regions, start = [], []
+    common = [shared(k, (k + 1) % len(pieces)) for k in range(len(pieces))]
+    projectors, start = [], []
     for k, piece in enumerate(pieces):
-        regions += [allowed(k, k - 1), allowed(k, k + 1)]
+        for region in (common[k - 1], common[k]):
+            projectors.append(_projector(region or shifted[k], limit))
         start += [piece["guess"], piece["guess"]]
     durations = [p["duration"] for p in pieces]
     # Start od ostatniego rozwiązania o tej samej strukturze: przy płynnej
     # zmianie kroku (rampa, joystick) wystarcza kilka przebiegów.
     structure = (tuple(durations), pull, velocity)
-    values = _solve_smooth(durations, regions, _warm_start.get(structure, start),
+    values = _solve_smooth(durations, projectors, _warm_start.get(structure, start),
                            pull, velocity)
     if len(_warm_start) > 16:
         _warm_start.clear()

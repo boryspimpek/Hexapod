@@ -20,7 +20,8 @@ from urllib.parse import unquote, urlsplit
 
 from robot import config as cfg
 from robot.kinematics import forward_kinematics
-from robot.motion import smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES
+from robot.motion import (smooth_toward, step_limit, step_motion, JOINT_NAMES, REACH_ANGLES,
+                          REACH_TURNS)
 from robot.body import body_center, pose_point
 from robot.odometry import read_odometry, advance_odometry
 from robot.gait import gait_settings, next_gait
@@ -589,14 +590,21 @@ class Server(ThreadingHTTPServer):
 
 
 def prepare_step_limits():
-    """Longest steps of the start stance, so the first move in a direction does not wait."""
-    for gait, settings in cfg.GAITS.items():
-        for reverse in (False, True) if settings.get("mirror_backward") else (False,):
-            for angle in range(0, 360, REACH_ANGLES):
-                direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-                step_limit(direction, 0, gait, reverse, cfg.step_height, cfg.z_height,
-                           cfg.x_offset_front, cfg.y_offset_front,
-                           -cfg.x_offset_front, cfg.y_offset_front)
+    """Longest steps of the start stance, so the first move in a direction does not wait.
+
+    Walking straight first, then with a turn.
+    """
+    turns = [0]
+    for turn in range(REACH_TURNS, math.ceil(cfg.turn_step_angle) + REACH_TURNS, REACH_TURNS):
+        turns += [turn, -turn]
+    for turn in turns:
+        for gait, settings in cfg.GAITS.items():
+            for reverse in (False, True) if settings.get("mirror_backward") else (False,):
+                for angle in range(0, 360, REACH_ANGLES):
+                    direction = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                    step_limit(direction, turn, gait, reverse, cfg.step_height, cfg.z_height,
+                               cfg.x_offset_front, cfg.y_offset_front,
+                               -cfg.x_offset_front, cfg.y_offset_front)
 
 
 if __name__ == "__main__":
