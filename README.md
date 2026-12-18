@@ -1,9 +1,13 @@
-﻿# MT 404 "APEX" - QUADRUPED ROBOT
+﻿# S9-404 - QUADRUPED ROBOT
 
-This repository contains the MT 404 Apex quadruped robot project, with inverse kinematics, gait generation, and a browser-based visualization. The robot is controlled with a gamepad, and servo commands are sent to the ESP over UDP. The code separates the robot logic from the simulator interface, allowing movement, servo calibration, and gait parameters to be tested without physical hardware.
+This repository contains the S9-404 quadruped robot project, with inverse kinematics, gait generation, and a browser-based visualization. The robot is controlled with a gamepad, and servo commands are sent to the ESP over UDP. The code separates the robot logic from the simulator interface, allowing movement, servo calibration, and gait parameters to be tested without physical hardware.
+
+<p>
+  <img src="media/robot_front.png" alt="S9-404, front left view" width="49%">
+  <img src="media/robot_side.png" alt="S9-404, side view" width="49%">
+</p>
 
 ![sim](<media/sim.png>)
-![Overview](<media/overview.png>)
 
 ## HTML Simulator
 
@@ -284,14 +288,14 @@ each foot's rotation radius, so they should match the robot's geometry.
 The `robot/kinematics.py` module determines the angles of three joints based on the target foot position `(x, y, z)`:
 
 - **Coxa** rotates the leg in the X-Y plane.
-- **Femur** and **Tibia** determine the leg position in the radial Y-Z plane.
+- **Femur** and **Tibia** determine the leg position in the leg's vertical plane, with `r`
+  the horizontal distance from the Coxa axis and `z` the height.
 
-The default segment lengths are defined in `robot/config.py`:
+The segment lengths are defined in `robot/config.py`. Each one is measured between joint
+axes in the Fusion 360 model; Tibia ends at the end of the printed part:
 
 ```python
-l_coxa = 43.73
-l_femur = 100.0
-l_tibia = 149.10
+l_coxa, l_femur, l_tibia = 40.0, 80.0, 121.25
 ```
 
 ## How Does Inverse Kinematics Work?
@@ -305,8 +309,8 @@ the Coxa, Femur, and Tibia joint angles.
 Coxa rotates the leg horizontally to point it toward the target (`X` and `Y`).
 Femur and Tibia set its reach and height (`Y` and `Z`): Femur moves the upper
 segment, while Tibia bends or straightens the lower segment. The axis directions
-and angles are shown in the [top view](media/top_view_1.png) and
-[front view](media/front_view_3.png).
+and angles are shown in the [top view](media/top_view_1.png),
+[front view](media/front_view_3.png) and [rear view](media/rear_view_1.png).
 If the point lies beyond the segments' reach, IK raises an error instead of
 returning an unreachable configuration. The foot position is expressed in the
 local coordinate system of each leg:
@@ -334,6 +338,8 @@ Forward kinematics adds this mounting angle back when drawing the leg.
 Foot targets and gait directions remain in body-aligned axes (+X forward,
 local +Y outward), so the same foot position now requires a different servo
 angle. This configuration is shared by the simulator and hardware control.
+In the top view every leg points along its mount, so each Coxa joint is at 90°;
+for RF `θ1` is 45° and the foot is at `x = y = 100` mm, the Normal stance.
 
 #### Maximum Reach
 
@@ -364,18 +370,20 @@ theta_tibia = acos((l_femur^2 + l_tibia^2 - R^2)
                    / (2 * l_femur * l_tibia))
 ```
 
-This is not yet the angle sent directly to the servo. The code converts it to
-the Tibia mounting convention and expresses it in degrees:
+This is not yet the Tibia joint angle. The code converts it to the Tibia mounting
+convention and expresses it in degrees:
 
 ```text
-tibia_servo_angle = 180° - (degrees(theta_tibia) - TIBIA_OFFSET)
+tibia_angle = 180° - (degrees(theta_tibia) - TIBIA_OFFSET)
 ```
 
-Because of Tibia's shape, `TIBIA_OFFSET` is added to align the foot tip with the
-rest of the leg when the entire leg is horizontal. In addition, the Tibia angle
-is measured in the opposite direction in the IK convention, using `180 - TIBIA`,
-because the servo is mounted with a fixed horn while the servo body rotates.
-This is illustrated in the [tibia offset diagram](media/tibia_offset.png).
+The joint angle grows as the knee bends, the opposite way to `θ3`, hence `180° - θ3`:
+the Tibia servo body is fixed to the Tibia and turns around a horn fixed to the Femur.
+`TIBIA_OFFSET` (-20°) comes from how the servo sits in the Tibia: with the whole leg
+straight, the Tibia servo is turned 20° to the leg line, and only then does the foot tip
+lie on that line, as the [tibia offset diagram](media/tibia_offset.png) shows. So at 0°
+the Tibia line is 20° below the Femur line, like the 0° arrow in the
+[front view](media/front_view_3.png).
 
 #### FEMUR
 
@@ -392,8 +400,31 @@ theta_femur = degrees(alpha + beta)
 ```
 
 The results of `atan2` and `acos` are in radians, so their sum is converted to
-degrees. The resulting Femur angle and the corrected Tibia angle describe the
-segment positions needed to place the foot at the target point.
+degrees. This sum is `θ2` in the [front view](media/front_view_3.png), measured from
+the `-Z` axis. The Femur joint angle is `θ2 - FEMUR_OFFSET`: at 0° the Femur line is
+15° from `-Z`, like the 0° arrow in the [front view](media/front_view_3.png), and at
+180° it leans 15° past vertical toward the body, as the
+[femur offset diagram](media/femur_offset.png) shows.
+
+Both offsets were measured on the robot. Besides the shape of the segments they hold how
+the horns sit on the servo splines, so they cannot be read from the 3D model alone.
+
+#### From Joint Angles to Servo Commands
+
+IK returns joint angles, and their convention is the same for every leg: the 0°, 90°
+and 180° arrows in the [top](media/top_view_1.png), [front](media/front_view_3.png) and
+[rear](media/rear_view_1.png) views show where each joint points at that angle. The
+servo command is made from the joint angle in `robot/servos.py`:
+
+```text
+command = (180° - angle if inverted else angle) + trim
+```
+
+`inverted` and `trim` are set per servo in `LEGS` in `robot/config.py`, so the
+diagrams do not depend on which way a servo is mounted. Inversion leaves 90° where it
+is, so a joint at 90° is in the same place for every leg and every servo. To assemble a
+leg, set its servos to 90° and attach the segments so that each joint points along its
+90° arrow.
 
 ## Axis Convention
 
@@ -405,28 +436,30 @@ Coordinates and lengths are given in millimeters, and angles are returned in deg
 
 ## Calculation Diagrams
 
+The pictures are Fusion 360 screenshots with the labels drawn by the scripts in [diagrams/](diagrams/).
+
 ### Coxa Angle and Radial Distance
 
 ![Diagram of the coxa angle and radial distance](<media/top_view_1.png>)
 
 ### Front View
 
-![Diagram of the leg configuration below the Y-axis](<media/front_view_3.png>)
+RF shows the Femur and Tibia joint angles, LF the IK construction: `R`, `r'`, `r`, `z`,
+`α`, `β`, `θ2`, `θ3` and `FOOT_HEIGHT`.
+
+![Front view: joint angles on RF, IK construction on LF](<media/front_view_3.png>)
 
 ### Rear View
 
-![Diagram of the leg configuration below the Y-axis](<media/rear_view_1.png>)
+![Rear view: joint angles on LR and RR](<media/rear_view_1.png>)
+
+### Femur Offset
+
+![Femur offset: the raised Femur leans past vertical toward the body](<media/femur_offset.png>)
 
 ### Tibia Offset
 
-![Tibia offset](<media/tibia_offset.png>)
-
-### Servo Mounting Angles
-
-This photo shows the initial servo position before assembling the leg structure.
-Each servo should be set to 90 degrees in the configuration shown in the photo.
-
-![Mounting angles](<media/mounting_angles.png>)
+![Tibia offset: the servo is turned 20° to the straight leg](<media/tibia_offset.png>)
 
 ## Robot Configuration and Communication
 
@@ -448,8 +481,9 @@ joystick deflection scales it down to `MIN_STEP_LENGTH` (20 mm by default).
   `robot/servos.py` applies inversion and trim, then clamps the angle to the
   specified range. Limits should match the measured mechanical range of the particular
   servo; the femurs are narrowed automatically to the range all four legs share with their
-  trims, so a changed trim needs no other edits. `COXA_ZERO` and `TIBIA_OFFSET` correct angles according to the chosen
-  convention and the way these joints are mounted.
+  trims, so a changed trim needs no other edits. `COXA_ZERO`, `FEMUR_OFFSET` and
+  `TIBIA_OFFSET` correct angles according to the chosen convention and the way these
+  joints are mounted.
 - **Controls:** `stick_deadzone` sets the stick dead zone, while
   `CONTROLLER_DEADZONE` sets the movement control dead zone. `HEIGHT_STEP` and
   `HEIGHT_LIMITS` define the body height increment and range; `DPAD_UP_BUTTON`

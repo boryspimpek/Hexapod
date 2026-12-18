@@ -12,3 +12,6 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Raw Fusion screenshots for the README pictures (diagrams/fusion_capture.py)
+diagrams/raw/
