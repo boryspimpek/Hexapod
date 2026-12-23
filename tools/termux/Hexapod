@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Skrót na pulpit tabletu (Termux:Widget): cp tools/termux/Hexapod ~/.shortcuts/
+# Skrót na pulpit tabletu (Termux:Widget): cp tools/termux/* ~/.shortcuts/
 # Uruchamia symulator, jeśli jeszcze nie działa, i otwiera go w Chrome.
 # Port 8001, żeby nie gryzł się z oczkami na 8000.
 cd ~/Hexapod || exit 1

@@ -12,6 +12,7 @@ Model pokazuje kinematykę bez fizyki i kolizji."""
 
 import argparse
 import json
+import signal
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -217,7 +218,13 @@ def save_stance(data):
     return stance_library.save_stance(data.get("name"), data)
 
 
+def stop_like_ctrl_c(signum, frame):
+    """kill / pkill (np. skrót "Hexapod stop" w Termuxie) kończy pracę jak Ctrl+C."""
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_like_ctrl_c)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()

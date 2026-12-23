@@ -1,0 +1,12 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Skrót na pulpit tabletu (Termux:Widget): cp tools/termux/* ~/.shortcuts/
+# Zatrzymuje symulator jak Ctrl+C (przy LIVE robot najpierw kończy krok) i zwalnia
+# termux-wake-lock, chyba że działają jeszcze oczka.
+if pkill -TERM -f '^python simulator.py'; then
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pgrep -f '^python simulator.py' > /dev/null || break
+    sleep 0.5
+  done
+  pkill -KILL -f '^python simulator.py'
+fi
+pgrep -f '^python dev_server.py' > /dev/null || termux-wake-unlock

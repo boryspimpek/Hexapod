@@ -53,9 +53,10 @@ the pad in the Bluetooth settings of Android: Chrome reads it as on a computer. 
 **Lite**, and run `termux-wake-lock` first if the simulator stops while Chrome is in front.
 One finger rotates the view, two fingers pinch to zoom and move together to pan.
 
-With Termux:Widget, `cp tools/termux/Hexapod ~/.shortcuts/` adds a home screen button that
-starts the simulator in the background (port 8001, log in `~/Hexapod-server.log`) and opens it
-in Chrome. `pkill -f simulator.py` stops it.
+With Termux:Widget, `cp tools/termux/* ~/.shortcuts/` adds two home screen buttons.
+**Hexapod** starts the simulator in the background (port 8001, log in `~/Hexapod-server.log`)
+and opens it in Chrome. **Hexapod stop** stops it like Ctrl+C (with LIVE the robot finishes its
+step first) and releases the wake lock. Closing Termux with `exit` leaves the server running.
 
 ### Driving the real robot
 
