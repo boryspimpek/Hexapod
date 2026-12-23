@@ -28,12 +28,15 @@ Playing a quick pose, a library pose or a sequence from its list in Drive switch
 pad buttons do not. The right panel holds the settings of the current mode. Panels can be hidden with the buttons at both ends of the
 top bar, and cards can be collapsed; both are remembered. The view options are above the 3D
 view, together with **Reset position** and **■ Stop** (amber while there is a movement to stop),
-and the pad/keyboard input is in its bottom-right corner.
+and the pad/keyboard input is in its bottom-right corner. **Lite** is for a slow computer or a
+tablet: no shadows, one canvas pixel per screen point and at most 30 frames a second; it is
+remembered on each device. The views are drawn only when something changed, and the numbers,
+the chart and the joint angles five times a second, only while they can be seen.
 
 The line under the view is the telemetry: gait, phase, the step in use, the CoM margin, the
 feet on the ground, joints at a servo limit, height, roll, pitch, heading, position and the
-time between frames (20 ms when the computer keeps up). In a narrow window the last fields
-drop out. Green, amber and red always mean a state (good, close to a limit, past it); blue
+time between frames (20 ms when the computer keeps up; a slower one shows fewer frames, but
+the robot keeps its real pace). In a narrow window the last fields drop out. Green, amber and red always mean a state (good, close to a limit, past it); blue
 marks what is chosen or can be moved. While LIVE is on, the view has a red frame.
 
 The robot is the CAD model from Fusion 360 (`simulator/model/robot.json`). After a change in
@@ -41,6 +44,14 @@ the design, `tools/fusion_export.py` writes this file again; the dimensions used
 calculations stay in `robot/config.py`. The warning stripes on the body are not in the design:
 `simulator/js/robot-model.js` paints them.
 A part turns red when its servo is at a limit; the small blue cross is where the foot should be.
+
+### On a tablet or phone
+
+The simulator also runs on Android in Termux (`pkg install python git`, clone the repository,
+`python simulator.py`), viewed in Chrome on the same device at http://127.0.0.1:8000. Pair
+the pad in the Bluetooth settings of Android: Chrome reads it as on a computer. Turn on
+**Lite**, and run `termux-wake-lock` first if the simulator stops while Chrome is in front.
+One finger rotates the view, two fingers pinch to zoom and move together to pan.
 
 ### Driving the real robot
 
@@ -130,7 +141,7 @@ The page always opens with Normal, and Normal is the start pose everywhere in th
 ### Controls and preview
 
 Controls: WASD or the left gamepad stick for movement, the mouse to rotate the view,
-and the scroll wheel to zoom.
+and the scroll wheel to zoom (on a touch screen: one finger, and two to pinch).
 The right gamepad stick's horizontal axis turns the robot left/right by stepping
 along arcs around the body's center. Its vertical axis is ignored in this mode.
 Turning works in place or together with walking from the left stick.
@@ -230,7 +241,9 @@ moves to the next window's target while all four feet are on the ground
 `COM_SHIFT_MAX` limits the shift. The shape is set mostly by `COM_MARGIN`
 (larger margin, larger sway) and, in crawl, `SMOOTH_VELOCITY`. The shift adapts to
 step length, direction, turning and foot offsets, ramps in/out with walking,
-and manual R1 body translation adds to it. Inverse body compensation keeps the
+and manual R1 body translation adds to it. The plan of a cycle is made for the step rounded
+to 2 mm and the turn rounded to 0.5° (`PLAN_STRIDE_GRID`, `PLAN_TURN_GRID` in `robot/motion.py`),
+so a stick that trembles reuses a few plans instead of computing a new one every frame. Inverse body compensation keeps the
 ground foot targets fixed. The CoM is the geometric body center; there is no
 dynamics or feedback. The 2D view of the simulator shows the planned region
 (dashed) and target.
@@ -270,7 +283,9 @@ reach that far (mostly sideways and while turning), the robot shortens it by its
 20 mm where the servo limits leave no room at all, and **Step** under the view shows the one
 in use, or while standing the one the robot would make straight ahead. Helper processes (`robot/step_limits.py`) work out how far the legs reach, the saved
 stances in advance; in a new stance the robot may start or change direction about 0.1 s later,
-until the result is ready. Pointing at a slider's label shows its name in `robot/config.py`.
+until the result is ready. The results are kept in `step_limits.json` (not in git), so the next
+start does not compute them again; after any change in `robot/*.py` the file is ignored and
+written anew. Pointing at a slider's label shows its name in `robot/config.py`.
 **Reset gait** brings gait speeds, `step_length` and `step_height` back to the config,
 while the selected gait and the stance stay.
 The simulator has two foot-offset sliders: `x_offset_front` mirrors its value

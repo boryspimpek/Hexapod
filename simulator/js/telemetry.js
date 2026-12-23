@@ -22,11 +22,13 @@ const contacts = Object.fromEntries(LEG_NAMES.map(name => {
 }));
 
 let lastFrameAt = null, period = 20;  // ms between frames, averaged
-export function updateTelemetry(frame) {
+// Called with every frame; the numbers are shown less often (updateTelemetry).
+export function noteFrame() {
   const now = performance.now();
   if (lastFrameAt !== null) period += (Math.min(now - lastFrameAt, 1000) - period) * 0.05;
   lastFrameAt = now;
-
+}
+export function updateTelemetry(frame) {
   const walking = frame.ramp > 0, support = frame.support;
   show(cell("gait"), frame.mode === "servos" ? NONE : frame.gait);
   show(cell("phase"), walking ? frame.phase.toFixed(2) : NONE);

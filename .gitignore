@@ -15,3 +15,7 @@ __pycache__/
 
 # Raw Fusion screenshots for the README pictures (diagrams/fusion_capture.py)
 diagrams/raw/
+
+# Step lengths computed by the simulator, kept between runs (robot/step_limits.py)
+step_limits.json
+step_limits.tmp

@@ -13,7 +13,8 @@ import {STANCE, loadStances, showStance, stanceChanged, stepStanceButtons} from 
 import {onRobotSwitch, showRobotLink} from "./robot-link.js";
 import {hideAlert, showAlert} from "./ui.js";
 
-const TIMESTEP = .02;  // s, fixed robot timestep of one walkTick
+const TIMESTEP = .02;  // s, the first step
+const MAX_STEP = .1;  // s, the longest step the server accepts (a slower screen moves less)
 export const parameters = {};
 const parameterRows = {};  // name -> {spec, input, output}
 const gaitSelect = $("gait-select");
@@ -168,6 +169,7 @@ const stopLive = () => postJSON("/api/drive/stop", {owner}).catch(() => {});
 export function leaveDriveMode() {
   if (app.live) stopLive();
   app.live = false; switchRequest = null; liveError = "";
+  lastStepAt = null;
   // A sequence in progress does not go on by itself after coming back to Drive.
   poseChange = app.locked ? {stop_pose: true} : {};
   showPose(null);
@@ -176,9 +178,16 @@ addEventListener("pagehide", () => {
   if (app.live) navigator.sendBeacon("/api/drive/stop", JSON.stringify({owner}));
 });
 
-// One walking step (fixed 20 ms robot timestep); returns the frame to draw, or null.
+// One walking step, as long as the time since the previous one: a screen that cannot keep up
+// with 20 ms shows fewer frames, but the robot walks at its real pace. Returns the frame to
+// draw, or null.
+let lastStepAt = null;
 export async function walkTick() {
   stepStanceButtons();
+  const now = performance.now();
+  const elapsed = lastStepAt === null ? TIMESTEP
+    : Math.min(MAX_STEP, (now - lastStepAt) / 1000);
+  lastStepAt = now;
   const requestVersion = app.resetVersion;
   const requestedGait = app.walk.requested_gait;
   const height = parameters.z_height;
@@ -192,7 +201,7 @@ export async function walkTick() {
   try {
     const response = await postJSON(path,
       {...app.walk, ...controls(), gait_button: gaitButton(), ...parameters, ...change,
-       elapsed: TIMESTEP, owner});
+       elapsed, owner});
     frame = await response.json();
     if (!response.ok) throw new Error(frame.error || `HTTP ${response.status}`);
   } catch (error) {

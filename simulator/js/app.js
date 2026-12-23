@@ -24,7 +24,10 @@ export const app = {
   live: false,  // Drive: the server walks the robot (robot/live_drive.py)
   locked: false,  // a pose or sequence is playing: the controls are off (ui.js lockMotion)
   stopped: false,  // it was stopped on the way: the next press goes back to the start pose
+  lite: false,  // Lite view: no shadows, fewer pixels, 30 frames a second (main.js)
 };
+// Canvas pixels per CSS pixel: the screen's (up to 2), in the Lite view 1.
+export const pixelRatio = () => app.lite ? 1 : Math.min(devicePixelRatio, 2);
 
 // Filled in by main.js, so other modules can switch modes without importing it.
 export const hooks = {setMode: () => {}};

@@ -581,6 +581,7 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 
 #viewport {position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--scene);}
 #c {position: absolute; inset: 0; display: block; width: 100%; height: 100%;}
+#c, #topview {touch-action: none;}  /* fingers move the camera, not the page */
 
 #topview {
   position: absolute;
@@ -674,3 +675,19 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 #telemetry dd.limit {color: var(--warning);}
 #tm-contact span {display: inline-block; width: 24px; margin-right: 3px; outline: 1px solid var(--line-strong); color: var(--muted); font-size: 11px; line-height: 17px; text-align: center;}
 #tm-contact span.on {outline-color: var(--text); background: var(--text); color: var(--background);}
+
+/* --- Touch screens (tablet): controls large enough for a finger. --- */
+@media (pointer: coarse) {
+  .button, .play-button, select, input[type="text"], input[type="number"] {height: 36px;}
+  .icon-button {width: 36px; height: 36px;}
+  .play-button {width: 44px;}
+  .card > summary {height: 40px;}
+  .segmented label, .segmented button {line-height: 34px;}
+  .view-toolbar {height: 46px;}
+  .view-toolbar .segmented label {line-height: 32px;}
+  .view-toolbar .button {height: 34px;}
+  input[type="checkbox"] {width: 18px; height: 18px;}
+  input[type="range"] {height: 32px;}
+  input[type="range"]::-webkit-slider-thumb {width: 14px; height: 26px; margin-top: -11.5px;}
+  .parameter-row {min-height: 40px;}
+}

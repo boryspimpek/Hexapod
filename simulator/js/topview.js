@@ -1,7 +1,7 @@
 // 2D top view, +X up and +Y (left) to the left. Inset: robot axes, nose up.
 // Full view: world axes from the odometry, so the robot walks and turns as in 3D.
-import {$, clamp, SUPPORT_COLORS, THEME} from "./app.js";
-import {canvas, drawComSymbol} from "./scene.js";
+import {$, clamp, pixelRatio, SUPPORT_COLORS, THEME} from "./app.js";
+import {canvas, drawComSymbol, pinch} from "./scene.js";
 import {bodyOutline} from "./robot-model.js";
 import {keyTakenByControl} from "./input.js";
 import {stabilityReading, formatReading} from "./stability.js";
@@ -43,30 +43,38 @@ addEventListener("keydown", event => {
   if (event.code !== "KeyV" || event.repeat || keyTakenByControl(event)) return;
   setViewMode(VIEW_MODES[(VIEW_MODES.indexOf(viewMode) + 1) % VIEW_MODES.length]);
 });
+const zoom = factor => { fullRange = clamp(fullRange * factor, 150, 5000); };
 topCanvas.addEventListener("wheel", event => {
-  fullRange = clamp(fullRange * (1 + event.deltaY * 0.001), 150, 5000);
+  zoom(1 + event.deltaY * 0.001);
   event.preventDefault();
   if (lastFrame) drawTopView(lastFrame);
 }, {passive: false});
-let topDrag = null;
+// Full view: dragging pans, two fingers pinch to zoom.
+const pointers = new Map();  // pointerId -> [x, y]
 topCanvas.addEventListener("pointerdown", event => {
   if (event.button !== 0 && event.button !== 1) return;
   event.preventDefault();
-  topDrag = {id: event.pointerId, x: event.clientX, y: event.clientY};
+  pointers.set(event.pointerId, [event.clientX, event.clientY]);
   topCanvas.setPointerCapture(event.pointerId);
 });
 topCanvas.addEventListener("pointermove", event => {
-  if (!topDrag || event.pointerId !== topDrag.id || !viewCenter) return;
+  const before = pointers.get(event.pointerId);
+  if (!before || !viewCenter) return;
+  const after = [event.clientX, event.clientY];
+  let {dx, dy} = {dx: after[0] - before[0], dy: after[1] - before[1]};
+  if (pointers.size >= 2) {
+    const move = pinch(pointers, before, after);
+    zoom(1 / move.scale);
+    ({dx, dy} = move);
+  }
   // Screen right is world -Y, screen down is world -X.
-  viewCenter[1] += (event.clientX - topDrag.x) / viewScale;
-  viewCenter[0] += (event.clientY - topDrag.y) / viewScale;
-  topDrag.x = event.clientX; topDrag.y = event.clientY;
+  viewCenter[1] += dx / viewScale;
+  viewCenter[0] += dy / viewScale;
+  pointers.set(event.pointerId, after);
   if (lastFrame) drawTopView(lastFrame);
 });
 ["pointerup", "pointercancel", "lostpointercapture"].forEach(type =>
-  topCanvas.addEventListener(type, event => {
-    if (topDrag && event.pointerId === topDrag.id) topDrag = null;
-  }));
+  topCanvas.addEventListener(type, event => { pointers.delete(event.pointerId); }));
 
 function updateTrails(frame, toWorld) {
   const com = toWorld(frame.support.com_ground);
@@ -85,7 +93,7 @@ export function drawTopView(frame) {
   if (frame !== trailFrame) { updateTrails(frame, toWorld); trailFrame = frame; }
   if (viewMode === "3d") return;
   const full = viewMode === "2d";
-  const ratio = Math.min(devicePixelRatio, 2);
+  const ratio = pixelRatio();
   const width = topCanvas.clientWidth, height = topCanvas.clientHeight;
   if (!width || !height) return;
   if (topCanvas.width !== Math.round(width * ratio) || topCanvas.height !== Math.round(height * ratio)) {

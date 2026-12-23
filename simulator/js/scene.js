@@ -1,14 +1,17 @@
 // Three.js scene: ground, robot, support polygon / CoM overlay and the orbit camera.
-import {$, clamp, LEG_NAMES, SUPPORT_COLORS, THEME} from "./app.js";
+import {$, app, clamp, LEG_NAMES, pixelRatio, SUPPORT_COLORS, THEME} from "./app.js";
 import {createRobotModel} from "./robot-model.js";
 
 export const canvas = $("c");
 const viewport = $("viewport");
 const followCamera = $("follow-camera");
 const showSupport = $("show-support");
+// The view is drawn only after a change: a new frame (drawRobot), the camera or the size.
+let changed = true;
+export const sceneChanged = () => changed;
 
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(pixelRatio());
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;  // the axes in the corner are drawn over the scene
@@ -138,7 +141,8 @@ function positionSegment(mesh, start, end, radius) {
   mesh.scale.set(radius, length, radius);
 }
 
-// Camera: left drag rotates, middle drag pans, the wheel zooms.
+// Camera: left drag (one finger) rotates, middle drag pans, the wheel zooms. Two fingers:
+// pinching zooms, moving both pans.
 // The start: from behind and a bit from the right, so W drives the robot away from the viewer.
 let azimuth = Math.PI + 0.35;
 let elevation = 0.5;
@@ -146,24 +150,37 @@ let cameraDistance = 960;  // the view sits between the side panels: start a bit
 const cameraTarget = new THREE.Vector3(40, 0, -40);
 const panRight = new THREE.Vector3();
 const panUp = new THREE.Vector3();
-let dragMode = null;
-let activePointerId = null;
-let previousPointerX = 0;
-let previousPointerY = 0;
+let dragMode = null;  // with one pointer: "rotate" or "pan"
+const pointers = new Map();  // pointerId -> [x, y] of the pointers pressed on the view
+
+const zoom = factor => { cameraDistance = clamp(cameraDistance * factor, 280, 2000); };
+function pan(deltaX, deltaY) {
+  const unitsPerPixel = 2 * cameraDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    / canvas.clientHeight;
+  panRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  panUp.setFromMatrixColumn(camera.matrixWorld, 1);
+  cameraTarget.addScaledVector(panRight, -deltaX * unitsPerPixel);
+  cameraTarget.addScaledVector(panUp, deltaY * unitsPerPixel);
+}
+// Two pointers, one of them moved from `before` to `after`: the change of their distance
+// and of the point between them.
+export function pinch(pointers, before, after) {
+  const other = [...pointers.values()].find(point => point !== before);
+  const middle = point => [(point[0] + other[0]) / 2, (point[1] + other[1]) / 2];
+  const distance = point => Math.max(1, Math.hypot(point[0] - other[0], point[1] - other[1]));
+  const [from, to] = [middle(before), middle(after)];
+  return {scale: distance(after) / distance(before), dx: to[0] - from[0], dy: to[1] - from[1]};
+}
 
 canvas.addEventListener("pointerdown", event => {
-  if (activePointerId !== null || (event.button !== 0 && event.button !== 1)) return;
+  if (event.button !== 0 && event.button !== 1) return;
   event.preventDefault();
-  dragMode = event.button === 1 ? "pan" : "rotate";
-  activePointerId = event.pointerId;
-  previousPointerX = event.clientX;
-  previousPointerY = event.clientY;
+  if (!pointers.size) dragMode = event.button === 1 ? "pan" : "rotate";
+  pointers.set(event.pointerId, [event.clientX, event.clientY]);
   canvas.setPointerCapture(event.pointerId);
 });
 function stopDragging(event) {
-  if (event.pointerId !== activePointerId) return;
-  dragMode = null;
-  activePointerId = null;
+  pointers.delete(event.pointerId);
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
 }
 canvas.addEventListener("pointerup", stopDragging);
@@ -173,25 +190,25 @@ canvas.addEventListener("auxclick", event => {
   if (event.button === 1) event.preventDefault();
 });
 canvas.addEventListener("pointermove", event => {
-  if (event.pointerId !== activePointerId) return;
-  const deltaX = event.clientX - previousPointerX;
-  const deltaY = event.clientY - previousPointerY;
-  if (dragMode === "pan") {
-    const unitsPerPixel = 2 * cameraDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-      / canvas.clientHeight;
-    panRight.setFromMatrixColumn(camera.matrixWorld, 0);
-    panUp.setFromMatrixColumn(camera.matrixWorld, 1);
-    cameraTarget.addScaledVector(panRight, -deltaX * unitsPerPixel);
-    cameraTarget.addScaledVector(panUp, deltaY * unitsPerPixel);
+  const before = pointers.get(event.pointerId);
+  if (!before) return;
+  const after = [event.clientX, event.clientY];
+  if (pointers.size >= 2) {
+    const {scale, dx, dy} = pinch(pointers, before, after);
+    zoom(1 / scale);
+    pan(dx, dy);
+  } else if (dragMode === "pan") {
+    pan(after[0] - before[0], after[1] - before[1]);
   } else {
-    azimuth -= deltaX * 0.008;
-    elevation = clamp(elevation + deltaY * 0.008, 0.05, 1.5);
+    azimuth -= (after[0] - before[0]) * 0.008;
+    elevation = clamp(elevation + (after[1] - before[1]) * 0.008, 0.05, 1.5);
   }
-  previousPointerX = event.clientX;
-  previousPointerY = event.clientY;
+  pointers.set(event.pointerId, after);
+  changed = true;
 });
 canvas.addEventListener("wheel", event => {
-  cameraDistance = clamp(cameraDistance * (1 + event.deltaY * 0.001), 280, 2000);
+  zoom(1 + event.deltaY * 0.001);
+  changed = true;
   event.preventDefault();
 }, {passive: false});
 
@@ -203,9 +220,19 @@ function resize() {
   camera.aspect = width / height;
   // Everything a bit higher: the 2D view and the controls cover the bottom corners.
   camera.setViewOffset(width, height, 0, 0.09 * height, width, height);
+  changed = true;
 }
 new ResizeObserver(resize).observe(viewport);
 resize();
+
+// Lite view: no shadows (the robot's shadow on the floor is gone too) and one canvas pixel
+// per CSS pixel. main.js also draws it at most 30 times a second.
+export function setLite(lite) {
+  app.lite = lite;
+  sun.castShadow = !lite;
+  renderer.setPixelRatio(pixelRatio());
+  resize();
+}
 
 // Follow robot: the camera target moves with the robot, keeping rotation, zoom and pan.
 let previousWorldPosition = null;
@@ -214,9 +241,11 @@ followCamera.addEventListener("change", () => {
   if (followCamera.checked && previousWorldPosition) {
     cameraTarget.set(...previousWorldPosition, -40);
   }
+  changed = true;
 });
 
 export function drawRobot(frame) {
+  changed = true;
   const {position, yaw} = frame.odometry;
   const [cx, cy, cz] = frame.reference_center;
   robotModel.position.set(-cx, -cy, -cz);
@@ -290,6 +319,7 @@ export function renderScene() {
     cameraTarget.y + cameraDistance * Math.cos(elevation) * Math.sin(azimuth),
     cameraTarget.z + cameraDistance * Math.sin(elevation));
   camera.lookAt(cameraTarget);
+  changed = false;
   if (canvas.hidden) return;
   scene.fog.near = cameraDistance * 1.2;
   scene.fog.far = cameraDistance * 2.8;

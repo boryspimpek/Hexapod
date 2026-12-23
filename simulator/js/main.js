@@ -1,10 +1,10 @@
 // Entry point: layout, mode switching and the simulation loop.
-import {$, app, hooks} from "./app.js";
+import {$, app, hooks, loadStored, store} from "./app.js";
 import {initLayout, setChip, showAlert} from "./ui.js";
 import {showRobotLink} from "./robot-link.js";
-import {drawRobot, renderScene} from "./scene.js";
+import {drawRobot, renderScene, sceneChanged, setLite} from "./scene.js";
 import {drawTopView} from "./topview.js";
-import {updateTelemetry} from "./telemetry.js";
+import {noteFrame, updateTelemetry} from "./telemetry.js";
 import {recordMargin, updateStabilityStats, drawMarginChart} from "./stability.js";
 import {clearKeys} from "./input.js";
 import {updateHud} from "./hud.js";
@@ -17,6 +17,11 @@ import {loadPoses, setLibraryMode} from "./library.js";
 const status = $("status");
 initLayout();
 setLibraryMode(app.mode);
+// Lite view, remembered on each device: no shadows, fewer pixels, 30 frames a second.
+const liteInput = $("lite-view");
+liteInput.checked = loadStored("lite", false) === true;
+setLite(liteInput.checked);
+liteInput.addEventListener("change", () => { setLite(liteInput.checked); store("lite", liteInput.checked); });
 
 let serverOk = null;
 function showServerState(ok, message = "") {
@@ -30,16 +35,37 @@ function showError(message) {
   showServerState(false, message);
 }
 
+// Every frame moves the model and adds to the chart; drawViews() draws the newest one.
+let latest = null;
 function drawFrame(frame) {
   drawRobot(frame);  // also sets frame.support.level for the views below
-  showJointAngles(frame);
-  drawTopView(frame);
-  updateTelemetry(frame);
   recordMargin(frame);
-  updateStabilityStats();
-  drawMarginChart();
+  noteFrame();
+  latest = frame;
   status.hidden = true;  // shown only for connection / simulation errors
   showServerState(true);
+}
+
+// With the screen: the 3D and 2D views once per new frame (or camera move), in the Lite view
+// at most 30 times a second; the numbers, the chart and the joint angles 5 times a second,
+// and only those that can be seen.
+const LITE_INTERVAL = 1000 / 30, STATS_INTERVAL = 200;  // ms
+const visible = id => $(id).checkVisibility?.() ?? true;
+let drawn = null, viewsAt = -Infinity, statsAt = -Infinity;
+function drawViews(now) {
+  const fresh = latest !== drawn;
+  if ((fresh || sceneChanged()) && !(app.lite && now - viewsAt < LITE_INTERVAL - 2)) {
+    renderScene();
+    if (fresh) drawTopView(latest);
+    drawn = latest;
+    viewsAt = now;
+  }
+  if (!latest || now - statsAt < STATS_INTERVAL) return;
+  statsAt = now;
+  updateTelemetry(latest);
+  if (visible("tbl")) showJointAngles(latest);
+  if (visible("stability-stats")) updateStabilityStats();
+  drawMarginChart();  // nothing when the card is closed
 }
 
 // "walk" is Drive in the UI, "servos" is Pose.
@@ -63,7 +89,7 @@ document.querySelectorAll('input[name="app-mode"]').forEach(input =>
 document.querySelectorAll(".view-toolbar input").forEach(input =>
   input.addEventListener("change", () => input.blur()));  // keep WASD for driving
 
-// One request at a time; fixed 20 ms robot timestep.
+// One request at a time, every 20 ms when the computer keeps up (drive.js walkTick).
 async function tick() {
   const started = performance.now();
   const mode = app.mode;
@@ -79,8 +105,8 @@ async function tick() {
   }
 }
 
-function animate() {
-  renderScene();
+function animate(now) {
+  drawViews(now);
   updateHud();
   updatePadPanel();
   requestAnimationFrame(animate);
@@ -88,4 +114,4 @@ function animate() {
 loadParameters().then(loadServos).then(loadPoses).then(() => showRobotLink(false)).then(tick).catch(error => {
   showError(`Simulation error: ${error.message}. Reload to retry.`);
 });
-animate();
+requestAnimationFrame(animate);

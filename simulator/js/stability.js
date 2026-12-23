@@ -1,5 +1,5 @@
 // Stability readout: one number per moment, a chart over one gait cycle and stats.
-import {$, clamp, SUPPORT_COLORS, THEME} from "./app.js";
+import {$, clamp, pixelRatio, SUPPORT_COLORS, THEME} from "./app.js";
 
 // Gaits with two legs swinging together (trot): distance of the CoM from the
 // support line on 2 legs. Others (crawl): signed margin inside the triangle on
@@ -76,7 +76,7 @@ export function updateStabilityStats() {
   }
 }
 export function drawMarginChart() {
-  const ratio = Math.min(devicePixelRatio, 2);
+  const ratio = pixelRatio();
   const width = marginChart.clientWidth, height = marginChart.clientHeight;
   if (!width) return;  // card collapsed or Pose mode
   if (marginChart.width !== Math.round(width * ratio) || marginChart.height !== Math.round(height * ratio)) {

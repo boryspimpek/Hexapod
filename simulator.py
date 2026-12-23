@@ -30,7 +30,7 @@ from robot.motion import JOINT_NAMES
 from robot.preview import manual_frame, simulate
 from robot.servo_driver import ServoDriver, servo_specs
 from robot.servos import command_to_geometric
-from robot.step_limits import StepLimits
+from robot.step_limits import CACHE_FILE as STEP_LIMITS_FILE, StepLimits
 
 ASSETS = Path(__file__).resolve().parent / "simulator"
 # Pliki interfejsu serwowane z katalogu simulator/ (także podkatalogi, np. js/).
@@ -231,7 +231,8 @@ if __name__ == "__main__":
     sys.setswitchinterval(0.0005)  # a request from the page must not hold up the robot
     stances = stance_library.load_stances()  # Normal first, the page opens with it
     motion.find_longest_step = step_limits = StepLimits(
-        [stances["normal"]] + [stance for name, stance in stances.items() if name != "normal"])
+        [stances["normal"]] + [stance for name, stance in stances.items() if name != "normal"],
+        cache_file=STEP_LIMITS_FILE)
     print(f"Symulator: http://127.0.0.1:{args.port} — Ctrl+C kończy pracę", flush=True)
     try:
         server.serve_forever()
