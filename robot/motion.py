@@ -9,10 +9,6 @@ from .kinematics import inverse_kinematics
 from .body import pose_point
 
 JOINT_NAMES = ("coxa", "femur", "tibia")
-# The CoM plan of a cycle is made for the step rounded to this grid [mm] and for turns every
-# PLAN_TURN_GRID [°], blended in between; the feet follow the exact values.
-PLAN_STRIDE_GRID = 2.0
-PLAN_TURN_GRID = 5.0
 
 
 def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
@@ -40,12 +36,8 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
     center_y = (min(p[1] for p in cfg.LEG_ORIGINS.values())
                 + max(p[1] for p in cfg.LEG_ORIGINS.values())) / 2
 
-    def leg_target(name, global_phase, stride=step_length * ramp, heading=direction,
-                   turn_angle=turn_step_angle * turn * ramp):
-        """Foot target in leg axes, before body pose compensation.
-
-        stride [mm] and heading: the step of this cycle; turn_angle [°]: its turn.
-        """
+    def leg_target(name, global_phase):
+        """Foot target in leg axes, before body pose compensation."""
         x_offset, y_offset = ((x_offset_front, y_offset_front) if name.endswith("f")
                               else (x_offset_rear, y_offset_rear))
         side = 1 if name.startswith("l") else -1
@@ -53,18 +45,18 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
                  cfg.p_start[name][1] if y_offset is None else y_offset,
                  z_height)
         # Input direction: forward/right. Local +Y points outward on each leg.
-        local_direction = (heading[0],
-                           -heading[1] if name.startswith("l") else heading[1])
+        local_direction = (direction[0],
+                           -direction[1] if name.startswith("l") else direction[1])
         leg_phase = (global_phase + settings["phase_offsets"][name]) % 1.0
         target = calculate_trajectory(
             leg_phase,
-            stride, step_height * ramp,
+            step_length * ramp, step_height * ramp,
             start, *local_direction, swing_ratio=swing_ratio,
         )
-        if turn_angle:
+        if turn:
             # Swing follows the turn; stance pushes in the opposite direction.
             progress = stride_progress(leg_phase, swing_ratio) - .5
-            angle = -math.radians(turn_angle) * progress
+            angle = -math.radians(turn_step_angle) * turn * ramp * progress
             c, s = math.cos(angle), math.sin(angle)
             origin = cfg.LEG_ORIGINS[name]
             x, y = origin[0] + target[0] - center_x, origin[1] + side * target[1] - center_y
@@ -72,39 +64,23 @@ def calculate_frame(phase=0.0, ramp=0.0, direction=(0.0, 0.0), *,
                       side * (center_y + s * x + c * y - origin[1]), target[2])
         return target
 
+    def foot_xy(name, global_phase):
+        """Foot in robot axes (X forward, Y left) without body translation."""
+        target = leg_target(name, global_phase)
+        origin = cfg.LEG_ORIGINS[name]
+        side = 1 if name.startswith("l") else -1
+        return (origin[0] + target[0], origin[1] + side * target[1])
+
     # Automatic CoM shift (robot axes, Y left) adds to the manual body pose.
     com_plan = None
     if ramp and settings.get("com_shift"):
-        # Plans are made for the step rounded to PLAN_STRIDE_GRID and for turns every
-        # PLAN_TURN_GRID; the shift is blended from the two turns around the real one. A stick
-        # that trembles or a turn that grows then reuses a few plans instead of a new one per frame.
-        stride = tuple(round(step_length * ramp * part / PLAN_STRIDE_GRID) * PLAN_STRIDE_GRID
-                       for part in direction)
-        turn_steps = turn_step_angle * turn * ramp / PLAN_TURN_GRID
-        blend = turn_steps - math.floor(turn_steps)
-
-        def planned(turn_angle):
-            def foot_xy(name, global_phase):
-                """Foot in robot axes (X forward, Y left) without body translation."""
-                target = leg_target(name, global_phase, math.hypot(*stride), calc_dir(*stride),
-                                    turn_angle)
-                origin = cfg.LEG_ORIGINS[name]
-                side = 1 if name.startswith("l") else -1
-                return (origin[0] + target[0], origin[1] + side * target[1])
-            # Everything foot_xy depends on: the cycle plan is computed once per key.
-            cache_key = (stride, turn_angle,
-                         x_offset_front, y_offset_front, x_offset_rear, y_offset_rear,
-                         tuple((name, tuple(cfg.p_start[name][:2]),
-                                tuple(cfg.LEG_ORIGINS[name][:2])) for name in cfg.LEGS))
-            return plan_com_shift(phase, settings, foot_xy, (center_x, center_y),
+        # Everything foot_xy depends on: the cycle plan is computed once per key.
+        cache_key = (step_length * ramp, tuple(direction), turn * ramp, turn_step_angle,
+                     x_offset_front, y_offset_front, x_offset_rear, y_offset_rear,
+                     tuple((name, tuple(cfg.p_start[name][:2]),
+                            tuple(cfg.LEG_ORIGINS[name][:2])) for name in cfg.LEGS))
+        com_plan = plan_com_shift(phase, settings, foot_xy, (center_x, center_y),
                                   cache_key=cache_key)
-        below = math.floor(turn_steps) * PLAN_TURN_GRID
-        com_plan = planned(below)
-        if blend > 1e-9:
-            above = planned(below + PLAN_TURN_GRID)
-            shift = tuple(a + (b - a) * blend for a, b in zip(com_plan["shift"], above["shift"]))
-            # The 2D view shows the region and target of the nearer plan.
-            com_plan = {**(above if blend > 0.5 else com_plan), "shift": shift}
         shift_x, shift_left = (ramp * v for v in com_plan["shift"])
     else:
         shift_x = shift_left = 0.0

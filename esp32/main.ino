@@ -5,8 +5,8 @@
 #include <ArduinoJson.h>
 
 // ====== TUTAJ WPISZ SWOJE DANE WIFI ======
-const char* wifi_ssid     = "UPCF344A7E";
-const char* wifi_password = "Hmu3zwsbycbm";
+const char* wifi_ssid     = "UPCF344A7E"; // nie aktualne, zmienione
+const char* wifi_password = "Hmu3zwsbycbm"; // nie aktualne, zmienione
 // ==========================================
 
 // --- Ustawienia ---

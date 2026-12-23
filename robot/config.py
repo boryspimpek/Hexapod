@@ -219,9 +219,8 @@ BACKWARD_SWITCH = 0.3
 # Planer CoM (gaity z "com_shift": True).
 COM_MARGIN = 15.0  # docelowa odległość CoM od krawędzi trójkąta podparcia [mm]
 COM_SHIFT_MAX = 50.0  # maksymalne automatyczne przesunięcie korpusu [mm]
-# Crawl: korpus kołysze się płynnie przez cały cykl (gładka krzywa w obszarach
-# stabilności). Trot: w oknie CoM podąża za linią podparcia, między oknami
-# przejście profilem minimum-jerk.
+# Crawl: korpus stoi, gdy noga jest w górze. Trot: w oknie CoM podąża za linią podparcia.
+# Między oknami, gdy stoją wszystkie nogi, przejście profilem minimum-jerk.
 
 DEFAULT_GAIT = "trot"
 GAIT_CYCLE = ("trot", "crawl")

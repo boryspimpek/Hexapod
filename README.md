@@ -230,21 +230,15 @@ Both gaits shift the body to keep the center of mass (CoM) over the support
 trajectories are known in advance, so for every swing the planner computes
 where the CoM may stand: in crawl, the support triangle of the three stance
 feet over the whole swing, shrunk by `COM_MARGIN`; in trot, the diagonal
-support line, which the CoM follows. In crawl the body sways continuously
-through the whole cycle: the shift is a periodic C1 curve of cubic Bézier
-segments (each swing and each four-foot phase split into short pieces), every
-control point inside its piece's allowed region, so the whole curve stays
-there too; the control points minimize acceleration, with `SMOOTH_VELOCITY`
-limiting overshoot. In trot the CoM follows the support line during a swing and
-moves to the next window's target while all four feet are on the ground
-(minimum-jerk profile). Both need such a phase between swings.
-`COM_SHIFT_MAX` limits the shift. The shape is set mostly by `COM_MARGIN`
-(larger margin, larger sway) and, in crawl, `SMOOTH_VELOCITY`. The shift adapts to
+support line, which the CoM follows. In crawl the body stands at a target inside
+that region while the leg is in the air; in trot it follows the support line. While all
+four feet are on the ground, the body moves to the next swing's target (minimum-jerk
+profile), so both gaits need such a phase between swings. A target lies as close to
+the previous one and to the middle as the region allows. `COM_SHIFT_MAX` limits the
+shift, and a larger `COM_MARGIN` gives a larger sway. The shift adapts to
 step length, direction, turning and foot offsets, ramps in/out with walking,
-and manual R1 body translation adds to it. The plan of a cycle is made for the step rounded
-to 2 mm and for turns every 5°, blended in between (`PLAN_STRIDE_GRID`, `PLAN_TURN_GRID` in
-`robot/motion.py`), so a stick that trembles or turns reuses a few plans instead of computing
-a new one every frame. Inverse body compensation keeps the
+and manual R1 body translation adds to it. A new plan costs about 2 ms on a tablet,
+so it is made again whenever the step or the turn changes. Inverse body compensation keeps the
 ground foot targets fixed. The CoM is the geometric body center; there is no
 dynamics or feedback. The 2D view of the simulator shows the planned region
 (dashed) and target.
