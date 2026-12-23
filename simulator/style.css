@@ -44,12 +44,12 @@ html, body {
   font: 13px/1.4 var(--sans);
 }
 
-/* --- Layout: top bar over three columns (library | view | settings). --- */
+/* --- Layout: top bar over three columns (library | view | settings), telemetry under all of them. --- */
 body {
   display: grid;
   grid-template-columns: var(--left-width) minmax(0, 1fr) var(--right-width);
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
-  grid-template-areas: "top top top" "left view right";
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "left view right" "bottom bottom bottom";
 }
 body.hide-left {--left-width: 0px;}
 body.hide-right {--right-width: 0px;}
@@ -551,7 +551,7 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 .servo-leg .foot-angles .limit {color: var(--warning);}
 .servo-leg .foot-error {margin: 0 0 4px; color: var(--warning); font-size: 12px;}
 
-/* --- Center: view options, 3D view and overlays, telemetry --- */
+/* --- Center: view options, 3D view and overlays --- */
 #center {grid-area: view; container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0;}
 .view-toolbar {
   flex: none;
@@ -654,8 +654,9 @@ input[type="range"]:focus-visible {outline: 1px solid var(--accent); outline-off
 .hud-keys kbd.on {border-color: var(--accent); background: var(--accent); color: var(--background);}
 .hud-source {grid-column: 1 / -1; width: 0; min-width: 100%; color: var(--muted); font-size: 11px;}
 
+/* --- Bottom: telemetry, the full width of the window --- */
 #telemetry {
-  flex: none;
+  grid-area: bottom;
   display: flex;
   flex-wrap: wrap;  /* fields without room wrap to the hidden second line */
   height: 46px;

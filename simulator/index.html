@@ -121,7 +121,7 @@
   </footer>
 </aside>
 
-<!-- Center: view options, the 3D view with overlays, telemetry. -->
+<!-- Center: view options and the 3D view with overlays. -->
 <main id="center">
   <div class="view-toolbar" role="toolbar" aria-label="View">
     <div class="segmented view-mode" role="radiogroup" aria-label="View">
@@ -158,22 +158,6 @@
       <p class="hud-source" id="hud-source"></p>
     </div>
   </div>
-  <!-- One line; the last fields drop out when the window is narrow (js/telemetry.js). -->
-  <dl id="telemetry" aria-label="Telemetry">
-    <div><dt>Gait</dt><dd id="tm-gait">—</dd></div>
-    <div><dt>Phase</dt><dd id="tm-phase">—</dd></div>
-    <div><dt>Step</dt><dd id="tm-step">—</dd></div>
-    <div><dt id="tm-margin-label">CoM margin</dt><dd id="tm-margin">—</dd></div>
-    <div><dt>Contact</dt><dd id="tm-contact"></dd></div>
-    <div><dt>Joint limits</dt><dd id="tm-limits">—</dd></div>
-    <div><dt>Height</dt><dd id="tm-height">—</dd></div>
-    <div><dt>Roll</dt><dd id="tm-roll">—</dd></div>
-    <div><dt>Pitch</dt><dd id="tm-pitch">—</dd></div>
-    <div><dt>Heading</dt><dd id="tm-heading">—</dd></div>
-    <div><dt>Position X</dt><dd id="tm-x">—</dd></div>
-    <div><dt>Position Y</dt><dd id="tm-y">—</dd></div>
-    <div><dt>Frame</dt><dd id="tm-frame">—</dd></div>
-  </dl>
 </main>
 
 <!-- Right: settings of the current mode. -->
@@ -242,6 +226,24 @@
     </details>
   </div>
 </aside>
+
+<!-- Bottom: telemetry over the whole width, under both panels. One line; the last fields
+   drop out when the window is narrow (js/telemetry.js). -->
+<dl id="telemetry" aria-label="Telemetry">
+  <div><dt>Gait</dt><dd id="tm-gait">—</dd></div>
+  <div><dt>Phase</dt><dd id="tm-phase">—</dd></div>
+  <div><dt>Step</dt><dd id="tm-step">—</dd></div>
+  <div><dt id="tm-margin-label">CoM margin</dt><dd id="tm-margin">—</dd></div>
+  <div><dt>Contact</dt><dd id="tm-contact"></dd></div>
+  <div><dt>Joint limits</dt><dd id="tm-limits">—</dd></div>
+  <div><dt>Height</dt><dd id="tm-height">—</dd></div>
+  <div><dt>Roll</dt><dd id="tm-roll">—</dd></div>
+  <div><dt>Pitch</dt><dd id="tm-pitch">—</dd></div>
+  <div><dt>Heading</dt><dd id="tm-heading">—</dd></div>
+  <div><dt>Position X</dt><dd id="tm-x">—</dd></div>
+  <div><dt>Position Y</dt><dd id="tm-y">—</dd></div>
+  <div><dt>Frame</dt><dd id="tm-frame">—</dd></div>
+</dl>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>if (!window.THREE) document.getElementById('status').textContent = 'Nie udało się pobrać Three.js. Sprawdź połączenie z Internetem.';</script>
