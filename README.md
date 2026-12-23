@@ -242,8 +242,9 @@ moves to the next window's target while all four feet are on the ground
 (larger margin, larger sway) and, in crawl, `SMOOTH_VELOCITY`. The shift adapts to
 step length, direction, turning and foot offsets, ramps in/out with walking,
 and manual R1 body translation adds to it. The plan of a cycle is made for the step rounded
-to 2 mm and the turn rounded to 0.5° (`PLAN_STRIDE_GRID`, `PLAN_TURN_GRID` in `robot/motion.py`),
-so a stick that trembles reuses a few plans instead of computing a new one every frame. Inverse body compensation keeps the
+to 2 mm and for turns every 5°, blended in between (`PLAN_STRIDE_GRID`, `PLAN_TURN_GRID` in
+`robot/motion.py`), so a stick that trembles or turns reuses a few plans instead of computing
+a new one every frame. Inverse body compensation keeps the
 ground foot targets fixed. The CoM is the geometric body center; there is no
 dynamics or feedback. The 2D view of the simulator shows the planned region
 (dashed) and target.
